@@ -54,11 +54,11 @@ During the rush before the presentation the user asked for fast, multi-step code
 13. Track the application externally.
 14. Record status, deadlines, notes and next actions.
 
-Built so far: step 1, steps 4 (for personal details, Education, Experience, Projects, Skills, Certifications, Achievements), 5 (pasted text only), 6, 7, 8, 9, 10 (matched and missing only), 11 (score and explanation, no supporting evidence), 12, 13, and part of 14 (status and deadline).
+Built so far: step 1, step 2 (as section pages with a progress strip, Back and Next, not a single wizard form), step 3 (a saved but unconfirmed entry is the draft; no separate Save Draft), steps 4 (for personal details, Education, Experience, Projects, Skills, Certifications, Achievements, plus a Review and Confirm page with Confirm all), 5 (pasted text only), 6, 7, 8, 9, 10 (matched and missing only), 11 (score and explanation, no supporting evidence), 12, 13, and part of 14 (status and deadline).
 
 Edit and remove exist for personal details (edit only), Education, Experience, Projects, Skills, Certifications and Achievements.
 
-Not built: wizard, Save Draft, review screen, URL submission, partial matches, supporting profile evidence in match results (skills can be linked to supporting entries, but matching does not use the links yet), notes form, next action, reminder date, status history.
+Not built: a separate Save Draft button or incomplete entries, URL submission, partial matches, supporting profile evidence in match results (skills can be linked to supporting entries, but matching does not use the links yet), notes form, next action, reminder date, status history.
 
 ## 4. Career Profile Sections
 
@@ -173,10 +173,10 @@ Optional:
 
 ## 5. Profile Behavior
 
-- Use a multi-step wizard.
-- Include Next, Back and Save Draft controls.
-- Allow incomplete drafts.
-- Use a final Review and Confirm screen.
+- Use a multi-step wizard. (Built as a progress strip over the section pages; see DECISIONS.md.)
+- Include Next, Back and Save Draft controls. (Next and Back built; each page's Save button saves an unconfirmed draft.)
+- Allow incomplete drafts. (Only whole entries; required fields cannot be left blank.)
+- Use a final Review and Confirm screen. (Built at `/profile/review/`, with Confirm all.)
 - Confirm entries individually.
 - Allow edit, remove and confirm actions.
 - Exclude unconfirmed entries from matching.
@@ -306,16 +306,17 @@ Accounts app files:
 Profiles app files:
 
 - `profiles/models.py`, `forms.py`, `views.py`, `urls.py`, `admin.py`
+- `profiles/context_processors.py` (`wizard`: progress strip, Back and Next)
 - `profiles/scam.py` (scam rules)
 - `profiles/matching.py` (skill matching)
-- `profiles/tests.py` (163 tests: 5 scam/matching, 17 profile page, 20 education page, 23 experience page, 25 project page, 24 skill page, 17 certification page, 15 achievement page, 12 resume page, 5 certification expiry)
+- `profiles/tests.py` (184 tests: 5 scam/matching, 17 profile page, 20 education page, 23 experience page, 25 project page, 24 skill page, 17 certification page, 15 achievement page, 12 resume page, 5 certification expiry, 21 wizard and review)
 - `profiles/migrations/0001` to `0011` (0008, 0009 and 0010 change Education, Experience and Project ordering only and run no SQL; 0011 adds the three skill-evidence join tables and sets Certification and Achievement ordering)
 
 Templates (Django searches both folders: `DIRS` and `APP_DIRS`):
 
 - `templates/base.html`
 - `templates/registration/login.html`
-- `templates/profiles/profile_edit.html`, `dashboard.html`, `education_list.html`, `education_edit.html`, `skill_list.html`, `skill_edit.html`, `experience_list.html`, `experience_edit.html`, `project_list.html`, `project_edit.html`, `certification_list.html`, `certification_edit.html`, `achievement_list.html`, `achievement_edit.html`
+- `templates/profiles/profile_edit.html`, `dashboard.html`, `education_list.html`, `education_edit.html`, `skill_list.html`, `skill_edit.html`, `experience_list.html`, `experience_edit.html`, `project_list.html`, `project_edit.html`, `certification_list.html`, `certification_edit.html`, `achievement_list.html`, `achievement_edit.html`, `profile_review.html`
 - `templates/profiles/advert_list.html`, `advert_detail.html`, `resume.html`
 - All templates now live under `templates/`. `profile_edit.html` was moved there from `profiles/templates/profiles/` in Feature 2.
 - `base.html` shows Django messages (success, info, warning, error) above every page's content.
@@ -414,6 +415,10 @@ Working browser routes:
 - `/profile/projects/` — list, add and confirm projects
 - `/profile/projects/<id>/edit/` — edit a project (a change makes it unconfirmed)
 - `/profile/projects/<id>/delete/` — POST, remove a project
+- `/profile/review/` — Review and Confirm page (last wizard step)
+- `/profile/review/<kind>/<id>/toggle/` — POST, confirm or unconfirm one entry (kind is education, experience, project, skill, certification or achievement)
+- `/profile/review/personal/toggle/` — POST, confirm or unconfirm personal details
+- `/profile/review/confirm-all/` — POST, confirm everything pending
 - `/adverts/` — list adverts and screen a new one
 - `/adverts/<id>/` — risk result, match result, status update, resume link, delete
 - `/adverts/<id>/override/` — POST, match a High-risk advert anyway

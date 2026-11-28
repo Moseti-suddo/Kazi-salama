@@ -32,7 +32,11 @@ from .views import (
     achievement_list,
     achievement_confirm,
     achievement_edit,
-    achievement_delete,
+    achievement_delete, 
+    profile_review, 
+    review_toggle, 
+    review_toggle_personal,
+    review_confirm_all
 )
 
 urlpatterns = [
@@ -69,4 +73,8 @@ urlpatterns = [
     path("profile/achievements/<int:pk>/confirm/", achievement_confirm, name="achievement_confirm"),
     path("profile/achievements/<int:pk>/edit/", achievement_edit, name="achievement_edit"),
     path("profile/achievements/<int:pk>/delete/", achievement_delete, name="achievement_delete"),
+    path("profile/review/", profile_review, name="profile_review"),
+    path("profile/review/personal/toggle/", review_toggle_personal, name="review_toggle_personal"),
+    path("profile/review/confirm-all/", review_confirm_all, name="review_confirm_all"),
+    path("profile/review/<slug:kind>/<int:pk>/toggle/", review_toggle, name="review_toggle"),
 ]

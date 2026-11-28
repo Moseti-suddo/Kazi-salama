@@ -1526,3 +1526,181 @@ class CertificationExpiryTests(TestCase):
         self.make(timezone.localdate() + timedelta(days=365))
         response = self.client.get(reverse("certification_list"))
         self.assertNotContains(response, "badge warn\">Expired")
+
+class ProfileWizardTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("amina", "amina@example.com", PASSWORD)
+        self.client.force_login(self.user)
+        self.profile = CareerProfile.objects.create(user=self.user, full_name="Amina Otieno")
+
+    def make_education(self, profile=None, **overrides):
+        fields = {
+            "institution": "University of Nairobi",
+            "qualification": "BSc Computer Science",
+            "field_of_study": "Computer Science",
+        }
+        fields.update(overrides)
+        return Education.objects.create(profile=profile or self.profile, **fields)
+
+    def make_skill(self, **overrides):
+        fields = {"name": "Python", "category": "language"}
+        fields.update(overrides)
+        return Skill.objects.create(profile=self.profile, **fields)
+
+    def other_education(self):
+        other = User.objects.create_user("bob", "bob@example.com", PASSWORD)
+        other_profile = CareerProfile.objects.create(user=other, full_name="Bob")
+        return self.make_education(profile=other_profile)
+
+    # --- progress strip, Back and Next ---
+
+    def test_strip_on_first_step_has_next_but_no_back(self):
+        response = self.client.get(reverse("profile_edit"))
+        self.assertContains(response, 'aria-label="Profile steps"')
+        self.assertContains(response, "Next: Education")
+        self.assertNotContains(response, "Back:")
+
+    def test_strip_on_middle_step_has_back_and_next(self):
+        response = self.client.get(reverse("education_list"))
+        self.assertContains(response, "Back: Personal")
+        self.assertContains(response, "Next: Experience")
+
+    def test_skills_come_after_projects(self):
+        response = self.client.get(reverse("skill_list"))
+        self.assertContains(response, "Back: Projects")
+        self.assertContains(response, "Next: Certifications")
+
+    def test_edit_page_belongs_to_its_section_step(self):
+        entry = self.make_education()
+        response = self.client.get(reverse("education_edit", args=[entry.pk]))
+        self.assertContains(response, 'aria-label="Profile steps"')
+        self.assertContains(response, "Back: Personal")
+        self.assertContains(response, "Next: Experience")
+
+    def test_review_is_the_last_step(self):
+        response = self.client.get(reverse("profile_review"))
+        self.assertContains(response, "Back: Achievements")
+        self.assertNotContains(response, "Next:")
+
+    def test_no_strip_on_dashboard_or_adverts(self):
+        for name in ("dashboard", "advert_list"):
+            response = self.client.get(reverse(name))
+            self.assertNotContains(response, 'aria-label="Profile steps"')
+
+    # --- review page ---
+
+    def test_review_requires_login(self):
+        self.client.logout()
+        url = reverse("profile_review")
+        response = self.client.get(url)
+        self.assertRedirects(response, f"{reverse('login')}?next={url}")
+
+    def test_review_lists_entries_and_pending_count(self):
+        self.make_education()
+        self.make_skill()
+        response = self.client.get(reverse("profile_review"))
+        self.assertContains(response, "BSc Computer Science")
+        self.assertContains(response, "Python")
+        self.assertContains(response, "Confirm all (3)")
+
+    def test_review_does_not_list_other_users_entries(self):
+        self.other_education()
+        response = self.client.get(reverse("profile_review"))
+        self.assertNotContains(response, "BSc Computer Science")
+
+    def test_review_says_everything_confirmed_when_nothing_pending(self):
+        self.profile.profile_confirmed = True
+        self.profile.save()
+        self.make_education(is_confirmed=True)
+        response = self.client.get(reverse("profile_review"))
+        self.assertContains(response, "Everything is confirmed")
+        self.assertNotContains(response, "Confirm all")
+
+    # --- single toggle ---
+
+    def test_toggle_confirms_then_unconfirms_and_returns_to_review(self):
+        entry = self.make_education()
+        url = reverse("review_toggle", args=["education", entry.pk])
+        response = self.client.post(url)
+        self.assertRedirects(response, reverse("profile_review"))
+        entry.refresh_from_db()
+        self.assertTrue(entry.is_confirmed)
+        self.client.post(url)
+        entry.refresh_from_db()
+        self.assertFalse(entry.is_confirmed)
+
+    def test_toggle_requires_post(self):
+        entry = self.make_education()
+        response = self.client.get(reverse("review_toggle", args=["education", entry.pk]))
+        self.assertEqual(response.status_code, 405)
+
+    def test_toggle_other_users_entry_is_404_and_unchanged(self):
+        entry = self.other_education()
+        response = self.client.post(reverse("review_toggle", args=["education", entry.pk]))
+        self.assertEqual(response.status_code, 404)
+        entry.refresh_from_db()
+        self.assertFalse(entry.is_confirmed)
+
+    def test_toggle_unknown_kind_is_404(self):
+        entry = self.make_education()
+        response = self.client.post(reverse("review_toggle", args=["advert", entry.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_toggle_personal_confirms_and_unconfirms(self):
+        url = reverse("review_toggle_personal")
+        self.client.post(url)
+        self.profile.refresh_from_db()
+        self.assertTrue(self.profile.profile_confirmed)
+        self.client.post(url)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.profile_confirmed)
+
+    def test_toggle_personal_refused_without_name(self):
+        self.profile.full_name = ""
+        self.profile.save()
+        response = self.client.post(reverse("review_toggle_personal"), follow=True)
+        self.assertContains(response, "Add your full name and email")
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.profile_confirmed)
+
+    # --- confirm all ---
+
+    def test_confirm_all_confirms_everything_of_mine(self):
+        education = self.make_education()
+        skill = self.make_skill()
+        response = self.client.post(reverse("review_confirm_all"), follow=True)
+        self.assertContains(response, "Confirmed 3 item(s).")
+        education.refresh_from_db()
+        skill.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertTrue(education.is_confirmed)
+        self.assertTrue(skill.is_confirmed)
+        self.assertTrue(self.profile.profile_confirmed)
+
+    def test_confirm_all_leaves_other_users_entries_alone(self):
+        other = self.other_education()
+        self.client.post(reverse("review_confirm_all"))
+        other.refresh_from_db()
+        self.assertFalse(other.is_confirmed)
+
+    def test_confirm_all_skips_personal_details_without_name(self):
+        self.profile.full_name = ""
+        self.profile.save()
+        education = self.make_education()
+        response = self.client.post(reverse("review_confirm_all"), follow=True)
+        self.assertContains(response, "Personal details were not confirmed")
+        self.assertContains(response, "Confirmed 1 item(s).")
+        education.refresh_from_db()
+        self.profile.refresh_from_db()
+        self.assertTrue(education.is_confirmed)
+        self.assertFalse(self.profile.profile_confirmed)
+
+    def test_confirm_all_with_nothing_pending(self):
+        self.profile.profile_confirmed = True
+        self.profile.save()
+        response = self.client.post(reverse("review_confirm_all"), follow=True)
+        self.assertContains(response, "Nothing to confirm.")
+
+    def test_confirm_all_requires_post(self):
+        response = self.client.get(reverse("review_confirm_all"))
+        self.assertEqual(response.status_code, 405)

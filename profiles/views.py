@@ -5,6 +5,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from accounts.forms import AccountEmailForm
+from django.http import Http404 
+from django.utils import timezone
 
 from .forms import (
     AchievementForm,
@@ -705,3 +707,85 @@ def advert_resume(request, pk):
             skills or experience or projects or education or certifications or achievements
         ),
     })
+
+REVIEW_MODELS = {
+    "education": Education,
+    "experience": Experience,
+    "project": Project,
+    "skill": Skill,
+    "certification": Certification,
+    "achievement": Achievement,
+}
+
+
+@login_required
+def profile_review(request):
+    profile = get_profile(request.user)
+    sections = [
+        {"name": "Education", "kind": "education", "entries": list(profile.education_entries.all()), "url_name": "education_list"},
+        {"name": "Experience", "kind": "experience", "entries": list(profile.experience_entries.all()), "url_name": "experience_list"},
+        {"name": "Projects", "kind": "project", "entries": list(profile.project_entries.all()), "url_name": "project_list"},
+        {"name": "Skills", "kind": "skill", "entries": list(profile.skills.all()), "url_name": "skill_list"},
+        {"name": "Certifications", "kind": "certification", "entries": list(profile.certifications.all()), "url_name": "certification_list"},
+        {"name": "Achievements", "kind": "achievement", "entries": list(profile.achievements.all()), "url_name": "achievement_list"},
+    ]
+    pending = int(not profile.profile_confirmed) + sum(
+        1 for section in sections for entry in section["entries"] if not entry.is_confirmed
+    )
+    return render(
+        request,
+        "profiles/profile_review.html",
+        {"profile": profile, "sections": sections, "pending": pending},
+    )
+
+
+@login_required
+@require_POST
+def review_toggle(request, kind, pk):
+    model = REVIEW_MODELS.get(kind)
+    if model is None:
+        raise Http404
+    entry = get_object_or_404(model, pk=pk, profile__user=request.user)
+    entry.is_confirmed = not entry.is_confirmed
+    entry.save(update_fields=["is_confirmed", "updated_at"])
+    return redirect("profile_review")
+
+
+@login_required
+@require_POST
+def review_toggle_personal(request):
+    profile = get_profile(request.user)
+    if not profile.profile_confirmed and not (profile.full_name and request.user.email):
+        messages.error(request, "Add your full name and email before confirming your details.")
+    else:
+        profile.profile_confirmed = not profile.profile_confirmed
+        profile.save(update_fields=["profile_confirmed", "updated_at"])
+    return redirect("profile_review")
+
+
+@login_required
+@require_POST
+def review_confirm_all(request):
+    profile = get_profile(request.user)
+    now = timezone.now()
+    count = 0
+    with transaction.atomic():
+        for model in REVIEW_MODELS.values():
+            count += model.objects.filter(profile=profile, is_confirmed=False).update(
+                is_confirmed=True, updated_at=now
+            )
+        if not profile.profile_confirmed:
+            if profile.full_name and request.user.email:
+                profile.profile_confirmed = True
+                profile.save(update_fields=["profile_confirmed", "updated_at"])
+                count += 1
+            else:
+                messages.warning(
+                    request,
+                    "Personal details were not confirmed. Add your full name and email first.",
+                )
+    if count:
+        messages.success(request, f"Confirmed {count} item(s).")
+    else:
+        messages.info(request, "Nothing to confirm.")
+    return redirect("profile_review")

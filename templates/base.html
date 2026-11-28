@@ -75,6 +75,12 @@
         .badge { font-size: .78rem; font-weight: 500; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
         .badge.ok { background: var(--green-tint); color: var(--green); }
         .badge.warn { background: var(--coral-tint); color: #9c2f10; }
+        .wizard { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+        .wizard a { padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: .85rem; color: var(--ink); text-decoration: none; }
+        .wizard a.current { background: var(--green); border-color: var(--green); color: #fff; }
+        .wizard-nav { display: flex; justify-content: space-between; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); }
+        .wizard-nav a { color: var(--green); font-weight: 500; text-decoration: none; }
+        :root[data-theme="dark"] .wizard a.current { color: #0f1a14; }
         button.btn-small { background: transparent; color: var(--green); border: 1px solid var(--green); padding: 5px 14px; font-size: .85rem; }
         button.btn-small:hover { background: var(--green-tint); }
         .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
@@ -179,10 +185,23 @@
 
     <main class="content">
         <div class="panel">
+            {% if wizard %}
+            <nav class="wizard" aria-label="Profile steps">
+                {% for step in wizard.steps %}
+                    <a href="{% url step.url_name %}" class="{% if step.is_current %}current{% endif %}">{{ step.number }}. {{ step.label }}</a>
+                {% endfor %}
+            </nav>
+            {% endif %}
             {% for message in messages %}
                 <div class="msg-{{ message.tags }}" role="status">{{ message }}</div>
             {% endfor %}
             {% block content %}{% endblock %}
+            {% if wizard %}
+            <div class="wizard-nav">
+                {% if wizard.prev %}<a href="{% url wizard.prev.url_name %}">← Back: {{ wizard.prev.label }}</a>{% else %}<span></span>{% endif %}
+                {% if wizard.next %}<a href="{% url wizard.next.url_name %}">Next: {{ wizard.next.label }} →</a>{% endif %}
+            </div>
+            {% endif %}
         </div>
     </main>
 </div>

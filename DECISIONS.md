@@ -36,7 +36,7 @@ New users are signed in immediately after registering. There is no email verific
 
 ## Profile creation
 
-Profile information will be entered through forms and a guided wizard. The wizard is not built yet; entry pages with add, confirm, edit and remove exist for Education, Experience, Projects, Skills, Certifications and Achievements.
+Profile information is entered through forms, guided by a wizard strip with Back and Next and a final Review and Confirm page (see Wizard and Review below). Entry pages with add, confirm, edit and remove exist for Education, Experience, Projects, Skills, Certifications and Achievements.
 
 CV upload will come later. It may extract suggested details, but it must not silently confirm or add them to the profile.
 
@@ -109,6 +109,16 @@ Built together at the user's request, because both are plain entry types that fo
 **Certifications.** No model fields were added. An expiry date before the issue date is rejected on `expiry_date`. `validate_date_range()` was not reused because it is tied to `start_date` and `end_date`, and changing that tested helper was not worth it for one other pair. Ordering is newest issue date first.
 
 **Achievements.** The spec says the date is required but the model allows it blank. It is required in the form only, so no migration was needed and an old undated row still loads; it must get a date when edited. Making the model field required was rejected because the migration fails if any row is blank. Ordering is newest date first with undated entries last, unlike the other entry types where a blank date means "current", because here blank means unknown.
+
+## Wizard and Review (Feature 8, 2026-11-28)
+
+**A draft is a saved but unconfirmed entry.** Entries already save as unconfirmed, so no draft flag or draft table was added and there was no migration. Allowing entries with required fields left blank was rejected: it needs a migration, confirm would have to refuse incomplete entries, and every list, match and resume path would need checking for blanks. A separate draft table or session storage was rejected because it duplicates every form and creates a second place for facts that matching must never read. The cost is that an entry cannot be half-filled and saved, and typed text is lost if the user leaves by Back or Next without saving. Each page's Save button is the "Save Draft" action; no separate button was added.
+
+**The wizard is navigation over the existing section pages**, not one multi-step form. A context processor (`profiles/context_processors.py`) works out the current step from the URL name, and `base.html` draws the progress strip and the Back and Next links once. Editing the 13 section and edit templates was rejected because the copies would drift apart. List and edit pages of a section share a step. Skills come after Projects because a skill is linked to education, experience and project entries as evidence. The strip is not shown on the dashboard or adverts.
+
+**Review and Confirm** is one page listing personal details and every entry with Confirm or Unconfirm and Edit. It uses one `review_toggle` view with a whitelist of models and the usual `profile__user=request.user` lookup, so an unknown kind or another user's entry returns 404. Adding a `next` parameter to the seven existing confirm views was rejected: seven edits and an open-redirect risk. Personal details have their own small toggle because they are not a list entry, and it keeps the rule that name and email are needed first.
+
+**Confirm all** was requested by the user. It confirms every unconfirmed entry of the signed-in user in one transaction, and personal details too when name and email are present, otherwise it skips them with a warning. It weakens the rule that each entry is reviewed individually, so the button asks for a browser confirmation and individual toggles remain. It uses one `update()` per model, which skips `auto_now`, so `updated_at` is set by hand. It would also confirm an old undated achievement, which is accepted.
 
 ## Confirmation
 

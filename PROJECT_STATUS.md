@@ -1,10 +1,10 @@
 # Kazi Salama — Project Status
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
 ## Current phase
 
-Core demo flow built: profile entries, confirmation, advert screening, skill matching, application status, tailored resume. Preparing for the project presentation.
+Core demo flow built: profile entries, confirmation, advert screening, skill matching, application status, tailored resume. Feature 8 (wizard navigation and Review and Confirm) built 2026-11-28. Preparing for the project presentation.
 
 ## Completed and verified (seen working)
 
@@ -111,7 +111,7 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - New key generated with `secrets.token_urlsafe(50)` and stored in `.env` (gitignored; `git check-ignore -v .env` confirmed). `.venv/bin/activate` loads it on activation (see Known issues)
   - `python manage.py check`: no issues, and `python manage.py test`: 156 tests pass, both seen 2026-11-27 with the variable loaded
   - With the variable removed (`env -u DJANGO_SECRET_KEY python manage.py check`), Django stops with `KeyError: 'DJANGO_SECRET_KEY'`, seen 2026-11-27
-  - Not yet committed
+  - Committed as `abc1e7f`
 - Small gaps, 2026-11-27 (resume, Admin, expired certificates):
   - `profiles/views.py` `advert_resume`: if personal details are unconfirmed or the full name is blank, it redirects to `/profile/` with a warning (checked after the "not matched yet" redirect). It also passes confirmed certifications and achievements to the template; `has_content` counts them
   - `templates/profiles/resume.html`: projects show results, URL and date line; education shows "Expected Mon YYYY" for future end dates and month and year otherwise; new Certifications section (shows "Expired" or "Expires" with the expiry date) and Achievements section, confirmed entries only
@@ -120,7 +120,19 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - `profiles/tests.py`: 17 new tests (12 `ResumePageTests`, 5 `CertificationExpiryTests`)
   - `makemigrations --check --dry-run`: `No changes detected`; `python manage.py check`: no issues; `python manage.py test`: 173 tests pass (10 accounts + 163 profiles), all run and seen 2026-11-27
   - Not checked in the browser or in Admin yet; the Admin pages were never opened
-  - Not yet committed
+  - Committed as `abc1e7f` (together with the secret-key change)
+
+- Feature 8 (wizard navigation and Review and Confirm), 2026-11-28:
+  - Design: option 1, navigation only. No model change and no migration. A draft is a saved but unconfirmed entry, which every entry already is; each page's own Save button is the "Save Draft" action
+  - New `profiles/context_processors.py` (`wizard`), registered in `config/settings.py`: works out the current step from the URL name (list and edit pages of a section share a step) and supplies the steps, Back and Next. Step order: Personal, Education, Experience, Projects, Skills, Certifications, Achievements, Review
+  - `templates/base.html`: progress strip above the messages, Back and Next links below the page content, and `.wizard` / `.wizard-nav` CSS with a dark-mode rule. Shown only on wizard pages (not the dashboard or adverts)
+  - `profiles/views.py`: `profile_review`, `review_toggle` (POST, model whitelist `REVIEW_MODELS`, own entries only, 404 for an unknown kind), `review_toggle_personal` (same name-and-email guard as `profile_confirm`), `review_confirm_all` (one transaction, one `update()` per model with `updated_at` set by hand, personal details skipped with a warning when name or email is missing)
+  - `profiles/urls.py`: `/profile/review/`, `/profile/review/personal/toggle/`, `/profile/review/confirm-all/`, `/profile/review/<kind>/<pk>/toggle/`
+  - New `templates/profiles/profile_review.html`: personal details and every entry with a badge, Confirm or Unconfirm, Edit, and a Confirm all button (browser prompt) showing the pending count
+  - `profiles/tests.py`: 21 new `ProfileWizardTests`
+  - `python manage.py check`: no issues; `makemigrations --check --dry-run`: `No changes detected`; `python manage.py test profiles.tests.ProfileWizardTests`: 21 pass; `python manage.py test`: 194 pass (10 accounts + 184 profiles) (all run and seen 2026-11-28)
+  - Browser check (11 checks) reported done by the user: strip and highlight, Back and Next through every step, Skills after Projects, edit pages keep the strip, no strip on dashboard and adverts, Review badges and pending count, single toggle, Confirm all prompt and cancel, "Everything is confirmed" state, Confirm all with a blank name, dark mode, narrow window
+  - Not committed yet
 
 ## Code provided, not yet verified
 
@@ -171,7 +183,9 @@ Checked the documentation against the code:
 - Certifications and Achievements are shown on the resume but are not used by matching or for ordering
 - Edit and remove exist for every profile entry type; personal details have edit only, by decision
 - No status history, notes, next action or reminder date on adverts (only current status and deadline)
-- No wizard, Save Draft or Review and Confirm screen
+- The wizard is navigation only. There is no separate Save Draft button, and an entry cannot be saved with required fields blank. Clicking Next or Back is a plain link, so text typed but not saved is lost. Entry forms are not embedded in a single wizard page
+- Confirm all confirms every unconfirmed entry in one click (the user chose this). It bypasses the "reviewed individually" ideal, so the button asks for a browser confirmation. It also confirms an old undated achievement, which can exist because the date is required in the form only
+- The Review page has no sidebar link; it is reached from the wizard strip and the Next link on Achievements
 
 ## Current blocker
 
@@ -181,12 +195,12 @@ None. PostgreSQL must be active for Django database commands.
 
 Working one feature at a time, end to end (model → views → tests → browser check → docs → commit).
 
-Feature order: 0 Foundation (done) → 1 Accounts (done) → 2 Personal details (done) → 3 Education (done) → 4 Experience (done) → 5 Projects (done) → 6 Skills (done) → 7 Certifications and Achievements (done) → 8 Wizard and Review → 9 Advert screening → 10 Matching → 11 Tracker → 12 Resume
+Feature order: 0 Foundation (done) → 1 Accounts (done) → 2 Personal details (done) → 3 Education (done) → 4 Experience (done) → 5 Projects (done) → 6 Skills (done) → 7 Certifications and Achievements (done) → 8 Wizard and Review (done) → 9 Advert screening → 10 Matching → 11 Tracker → 12 Resume
 
-Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 as `6802dc7` and Feature 4 as `bab2493` and Feature 5 as `0b7c230`. Features 6 and 7 were committed as `18b3e78`. The secret-key change is not committed yet; leave out `notes.txt` and `.env`.
+Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 as `6802dc7`, Feature 4 as `bab2493`, Feature 5 as `0b7c230` and Features 6 and 7 as `74e9f14`. The secret-key change and the resume, Admin and expired-certificate work were committed as `abc1e7f`. Feature 8 is not committed yet; leave out `notes.txt` and `.env`.
 
-Next: Feature 8, Wizard and Review. Step 1 is a read-only review of what exists (the entry pages, the dashboard counts, the confirm toggles) against PROJECT_CONTEXT.md section 5 (multi-step wizard with Next, Back and Save Draft; allow incomplete drafts; a final Review and Confirm screen; confirm entries individually). Decide first how a draft differs from an unconfirmed entry, since entries already save as unconfirmed. HTMX and Tailwind stay deferred unless this step needs them. Do not start GitHub evidence, CV extraction, ad collection or the daily agent before this is done.
+Next: commit Feature 8, then Feature 9 (advert screening). Features 9 to 12 are mostly built from the presentation rush but have not been through the one-feature-at-a-time process, and the "Code provided, not yet verified" list above has never been checked in the browser. Step 1 is a read-only review of the advert pages, `profiles/scam.py`, `profiles/matching.py` and the tracker against PROJECT_CONTEXT.md sections 3, 6 and 7, plus a browser check of the unverified list. Known gaps to decide on: URL submission, partial matches, supporting evidence in match results, status history, notes, next action and reminder date. HTMX and Tailwind stay deferred. Do not start GitHub evidence, CV extraction, ad collection or the daily agent before the core workflow is verified.
 
 ## Panel explanation
 
-The career profile is one record per Django user, with related entry tables in PostgreSQL. Each entry has an `is_confirmed` flag, and the system enforces its central rule: only confirmed entries are used for matching and document generation. A pasted advert is screened by plain Python rules that produce a Low, Medium or High scam-risk result with the indicators that fired. The result is a warning, not proof of fraud. High-risk adverts skip matching unless the user explicitly overrides. Otherwise the advert is compared with the user's confirmed skills to give matched skills, missing skills and a score. The user tracks the application status manually, and the system never submits anything. A tailored resume can be generated from confirmed entries only. Skills can be linked to the confirmed education, experience and projects that support them, which marks them Supported rather than Claimed. Not built yet: LLM extraction, the guided wizard and Review screen, status history, using skill evidence in matching, and certifications or achievements on the resume.
+The career profile is one record per Django user, with related entry tables in PostgreSQL. Each entry has an `is_confirmed` flag, and the system enforces its central rule: only confirmed entries are used for matching and document generation. A pasted advert is screened by plain Python rules that produce a Low, Medium or High scam-risk result with the indicators that fired. The result is a warning, not proof of fraud. High-risk adverts skip matching unless the user explicitly overrides. Otherwise the advert is compared with the user's confirmed skills to give matched skills, missing skills and a score. The user tracks the application status manually, and the system never submits anything. A tailored resume can be generated from confirmed entries only. Skills can be linked to the confirmed education, experience and projects that support them, which marks them Supported rather than Claimed. The profile is entered through a guided sequence of section pages with Back and Next and a final Review and Confirm page, where each entry is confirmed individually or all at once. Not built yet: LLM extraction, a separate Save Draft, status history, and using skill evidence in matching.

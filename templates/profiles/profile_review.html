@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block title %}Review and confirm | Kazi Salama{% endblock %}
+
+{% block content %}
+<h1>Review and confirm</h1>
+<p class="lead">Check every entry before it is used for matching or your resume. Unconfirmed entries are never used.</p>
+
+{% if pending %}
+<form method="post" action="{% url 'review_confirm_all' %}" onsubmit="return confirm('Confirm everything listed below? Only do this if you have checked every entry.');">
+    {% csrf_token %}
+    <button type="submit">Confirm all ({{ pending }})</button>
+</form>
+{% else %}
+<p><span class="badge ok">Everything is confirmed</span></p>
+{% endif %}
+
+<h2>Personal details</h2>
+<ul>
+    <li class="entry">
+        <div>
+            <strong>{{ profile.full_name|default:"No name yet" }}</strong><br>
+            <span class="muted">{{ request.user.email|default:"No email yet" }}</span>
+        </div>
+        <div class="entry-actions">
+            {% if profile.profile_confirmed %}
+                <span class="badge ok">Confirmed</span>
+            {% else %}
+                <span class="badge warn">Unconfirmed</span>
+            {% endif %}
+            <form method="post" action="{% url 'review_toggle_personal' %}">
+                {% csrf_token %}
+                <button type="submit" class="btn-small">
+                    {% if profile.profile_confirmed %}Unconfirm{% else %}Confirm{% endif %}
+                </button>
+            </form>
+            <a href="{% url 'profile_edit' %}">Edit</a>
+        </div>
+    </li>
+</ul>
+
+{% for section in sections %}
+<h2>{{ section.name }}</h2>
+<ul>
+    {% for entry in section.entries %}
+        <li class="entry">
+            <div>{{ entry }}</div>
+            <div class="entry-actions">
+                {% if entry.is_confirmed %}
+                    <span class="badge ok">Confirmed</span>
+                {% else %}
+                    <span class="badge warn">Unconfirmed</span>
+                {% endif %}
+                <form method="post" action="{% url 'review_toggle' section.kind entry.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn-small">
+                        {% if entry.is_confirmed %}Unconfirm{% else %}Confirm{% endif %}
+                    </button>
+                </form>
+                <a href="{% url section.kind|add:'_edit' entry.pk %}">Edit</a>
+            </div>
+        </li>
+    {% empty %}
+        <li>Nothing added yet. <a href="{% url section.url_name %}">Add →</a></li>
+    {% endfor %}
+</ul>
+{% endfor %}
+{% endblock %}
