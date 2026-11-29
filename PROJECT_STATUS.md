@@ -132,7 +132,16 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - `profiles/tests.py`: 21 new `ProfileWizardTests`
   - `python manage.py check`: no issues; `makemigrations --check --dry-run`: `No changes detected`; `python manage.py test profiles.tests.ProfileWizardTests`: 21 pass; `python manage.py test`: 194 pass (10 accounts + 184 profiles) (all run and seen 2026-11-28)
   - Browser check (11 checks) reported done by the user: strip and highlight, Back and Next through every step, Skills after Projects, edit pages keep the strip, no strip on dashboard and adverts, Review badges and pending count, single toggle, Confirm all prompt and cancel, "Everything is confirmed" state, Confirm all with a blank name, dark mode, narrow window
-  - Not committed yet
+  - Committed as `d5377f8` (2026-11-28)
+
+- Feature 9 design, 2026-11-28: advert screening redesigned (docs only, no code yet). See DECISIONS.md: Scam screening, URL submission, Background screening, Scam feedback. Decided with the user:
+  - the regex rules in `profiles/scam.py` are demo-only and will be replaced
+  - Python fetches pages and runs external checks (domain age, email domain, NEA licensed list); the LLM gets no tools and returns strict JSON signals with quotes; Python validates and scores
+  - provider chain: AWS Bedrock → xAI Grok → third provider (not chosen) → no-LLM mode showing check results and no risk level
+  - URL submission with SSRF guards and a paste fallback
+  - screening runs as a background task with a "Screening…" page
+  - "Was this a scam?" feedback stored separately from the screening result
+  - AWS setup so far (2026-11-29): credits checked ($167 remaining, expiring Aug and Dec 2027, Bedrock eligible). Playground test: Claude Sonnet 5.5 and Sonnet 5 return AccessDeniedException; Claude Sonnet 4.6 works and gave a correct answer with exact quotes. Primary model is therefore Sonnet 4.6. Then (2026-11-29): restricted IAM user and policy created, keys stored in `.env` (gitignored, confirmed with `git check-ignore -v .env`), `boto3==1.44.13` installed and added to `requirements.txt`. A test script using only that user's keys got the reply `ready` from `us.anthropic.claude-sonnet-4-6`, and the Global profile was refused with `AccessDeniedException` (both outputs seen). Grok deferred (2026-11-29): xAI requires a payment method and prepaid credits before a key can be created, so the second provider is decided later (options: small top-up, a different provider after checking its data terms, or a second Bedrock model). Still to do: choose the second and third providers, recheck the final November invoice for Bedrock charges, and optionally ask AWS support why Sonnet 5.5 is unavailable. Not committed yet.
 
 ## Code provided, not yet verified
 
@@ -197,9 +206,19 @@ Working one feature at a time, end to end (model → views → tests → browser
 
 Feature order: 0 Foundation (done) → 1 Accounts (done) → 2 Personal details (done) → 3 Education (done) → 4 Experience (done) → 5 Projects (done) → 6 Skills (done) → 7 Certifications and Achievements (done) → 8 Wizard and Review (done) → 9 Advert screening → 10 Matching → 11 Tracker → 12 Resume
 
-Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 as `6802dc7`, Feature 4 as `bab2493`, Feature 5 as `0b7c230` and Features 6 and 7 as `74e9f14`. The secret-key change and the resume, Admin and expired-certificate work were committed as `abc1e7f`. Feature 8 is not committed yet; leave out `notes.txt` and `.env`.
+Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 as `6802dc7`, Feature 4 as `bab2493`, Feature 5 as `0b7c230`, Features 6 and 7 as `74e9f14` and Feature 8 as `d5377f8`. The secret-key change and the resume, Admin and expired-certificate work were committed as `abc1e7f`. When committing, leave out `notes.txt` and `.env`.
 
-Next: commit Feature 8, then Feature 9 (advert screening). Features 9 to 12 are mostly built from the presentation rush but have not been through the one-feature-at-a-time process, and the "Code provided, not yet verified" list above has never been checked in the browser. Step 1 is a read-only review of the advert pages, `profiles/scam.py`, `profiles/matching.py` and the tracker against PROJECT_CONTEXT.md sections 3, 6 and 7, plus a browser check of the unverified list. Known gaps to decide on: URL submission, partial matches, supporting evidence in match results, status history, notes, next action and reminder date. HTMX and Tailwind stay deferred. Do not start GitHub evidence, CV extraction, ad collection or the daily agent before the core workflow is verified.
+Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, one step at a time:
+1. Design recorded in DECISIONS.md (done 2026-11-28)
+2. URL submission with SSRF-safe fetching and a paste fallback (next; does not depend on the LLM choice)
+3. Background task setup: check `django-tasks` supports Django 6.1, configure the database backend, "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
+4. External checks: domain age (RDAP; `.ke` support unknown, test first), email domain against the website, NEA licensed list
+5. Screening result model, LLM JSON schema and validation, provider chain (Bedrock → Grok → third provider → no-LLM mode). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
+6. Python scoring and the result page
+7. "Was this a scam?" feedback
+8. Hand-labelled Kenyan evaluation set and scoring script
+
+Still open from the earlier review: the "Code provided, not yet verified" list above has never been checked in the browser, and matching (Feature 10) gaps remain (partial matches, supporting evidence). Tailwind stays deferred. Do not start GitHub evidence, CV extraction, ad collection or the daily agent.
 
 ## Panel explanation
 

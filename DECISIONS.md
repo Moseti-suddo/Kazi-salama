@@ -128,31 +128,74 @@ A saved edit that changes any value makes the entry unconfirmed again, so "confi
 
 Unconfirmed facts are excluded from matching and generated documents. This is enforced in the matching view and the resume view, which both filter on `is_confirmed=True`.
 
-## Scam screening
+## Scam screening (redesigned 2026-11-28, Feature 9)
 
-The MVP uses a hybrid approach by design:
-- LLM: extract structured candidate skills and warning signals (not built yet)
-- Python rules: calculate scam risk (built)
-- Python scoring: calculate skill match and gaps (built)
+**The regex rules are demo-only and will be replaced.** `profiles/scam.py` (eight weighted regular expressions) was written for the presentation. It misses paraphrase ("fee for registration", Swahili or Sheng wording), ignores context ("we never ask for fees" triggers the fee rule) and flags common genuine wording ("apply now", "no experience required" in graduate adverts). It stays in use until the new pipeline replaces it.
 
-LLM-only decisions were rejected because they are less explainable and less testable.
+**New design: Python gathers facts, the LLM extracts signals, Python decides.**
 
-Current implementation: eight weighted regular-expression rules in `profiles/scam.py` (fees, sensitive details, WhatsApp/Telegram-only contact, free email contact, guaranteed job, unrealistic pay, overseas recruitment pressure, urgency). Score is capped at 100.
+1. **Input:** pasted text or a URL. For a URL, Python fetches the page and extracts the text.
+2. **External checks (Python):** domain age (RDAP), contact email domain against the company website, agency against the National Employment Authority (NEA) licensed list. Each check returns found, not found or unknown. Unknown never counts as safe.
+3. **LLM extraction:** the advert text and check results go in, and strict JSON comes out: each warning signal as yes or no with the quoted sentence that supports it.
+4. **Validation (Python):** the reply must match the schema and every quote must appear in the advert text. An invalid reply counts as a provider failure.
+5. **Scoring (Python):** Low, Medium or High is calculated from the validated signals and the check results. The LLM cannot override a Python fact.
 
-Rules were chosen over a model because each result can be traced to the rule that fired and each rule can be unit tested.
+**The LLM gets no tools and no web access.** Python does every lookup. This was kept on its merits, not only because earlier documents said so:
+- A scam page is written by the scammer and can contain prompt injection ("this employer is verified"). An LLM with no tools has nothing an attacker can steer.
+- Fixed Python checks are reproducible and testable, and each one appears on the result page as a plain fact. That matters when a result is disputed.
+- One model call per advert instead of several.
 
-Weights and thresholds are starting values and have not been validated against real adverts.
+Rejected:
+- **An LLM that browses freely:** injection risk, results that can't be reproduced, higher cost.
+- **The LLM choosing the risk level directly:** not explainable or testable.
+- **A trained classifier now:** no labelled Kenyan dataset exists. Public sets such as EMSCAD are from US and European job boards and lack local scams (M-Pesa fees, Gulf recruitment agents). The feedback button below collects the data for this later.
+- **Regex rules:** see above.
+
+Later addition: Python runs fixed web searches (phone number or company name plus "scam") through a search API and passes the results to the LLM as data, never as a tool.
+
+**Provider chain:** AWS Bedrock (primary), then xAI Grok, then a third provider (to be chosen), then a no-LLM mode. Each provider is an adapter behind one interface, so adding or swapping a model is one new file. A provider that errors, times out or returns an invalid reply passes the request to the next one. In no-LLM mode the page shows the Python check results only, labelled "Full screening unavailable, try again later", and **no risk level**. Showing Low when nothing was checked would mislead the user. Credentials live in `.env` only. The AWS IAM user is limited to invoking the chosen model. Tests use stored replies and never call a real API.
+
+**Bedrock model (2026-11-29).** The primary model is Claude Sonnet 4.6 in `us-east-1`. A Sonnet-class model was chosen over Haiku (rejected by the user) and over Opus 5.5 (always-on thinking adds cost and delay to a plain extraction task; it can be compared on the evaluation set later). Claude Sonnet 5.5 was the first choice, but in the Bedrock Playground both Sonnet 5.5 and Sonnet 5 returned `AccessDeniedException: ... is not available for this account`. The cause is unknown (not investigated). Sonnet 4.6 answered a test advert correctly with exact quotes. The model name is a setting, so changing it is one line. AWS credits were checked: they list Amazon Bedrock as an eligible product, and the November bill showed an Anthropic Marketplace charge absorbed to USD 0.00 (estimate while the bill was pending; recheck the final invoice). The app calls it through the US cross-region inference profile `us.anthropic.claude-sonnet-4-6` (kept in `BEDROCK_MODEL_ID`, region in `AWS_REGION`). The Global profile was rejected so advert text stays in US regions.
+
+**Bedrock access (verified 2026-11-29).** The app uses an IAM user with no console access and one policy that allows only `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on that US profile and on the Sonnet 4.6 foundation model. Bedrock's own API keys were rejected because standard IAM credentials work with boto3 and every other tool, and the policy is easy to audit. Its keys live in `.env` as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, which boto3 reads on its own. A test with only those keys got a reply from the allowed profile, and the Global profile was refused with `AccessDeniedException`. If the keys leak, delete them in IAM and create new ones.
+
+**Every run is stored** as a screening result: the signals with their evidence, the check results, the provider and model that answered, the prompt version and the raw reply. This makes each result explainable and lets old adverts be re-scored after a prompt or model change.
+
+**Evaluation:** a small hand-labelled set of Kenyan adverts and a script that measures precision and recall. It is rerun whenever the prompt or model changes.
+
+## URL submission (2026-11-28, Feature 9)
+
+The user can submit a URL instead of pasting text. The server fetches a user-supplied address, so it is guarded against server-side request forgery (SSRF):
+- http and https only
+- the host is resolved first, and private, loopback, link-local and cloud metadata addresses are refused
+- a timeout, a size limit and a limited number of redirects, with every redirect target checked again
+
+Many job boards (LinkedIn, BrighterMonday) block scrapers or need JavaScript. When a fetch fails or returns too little text, the user is asked to paste the advert instead. Browser automation was rejected as heavy and fragile for the MVP.
+
+## Background screening (2026-11-28, Feature 9)
+
+Fetching, the external checks and the LLM can take 5 to 20 seconds or more. Screening runs as a background task: the advert page shows "Screening…" and updates when the result is ready, so a slow provider does not hold a web worker.
+
+Django 6's built-in tasks framework (`django.tasks`) is used for the task code. Django 6.1.3 ships only `ImmediateBackend` (runs inside the request) and `DummyBackend` (for tests), so a worker backend is still needed. Proposed: the `django-tasks` package's database backend, which keeps the queue in the existing PostgreSQL and runs a `db_worker` process. Its support for Django 6.1 must be checked before installing. Celery with Redis was rejected for now as an extra server to run. Because the task code uses Django's own API, the backend can be changed later in settings.
+
+The page checks for the result by polling. HTMX is the planned tool, so this is the step that brings HTMX in. A small plain-JavaScript poll is the alternative if HTMX is still deferred.
+
+## Scam feedback (2026-11-28, Feature 9)
+
+The user can record whether an advert turned out to be a scam: Scam, Genuine or Not sure, with an optional "what happened" choice (for example, asked for money, or asked for ID or bank details). This builds a labelled Kenyan dataset for a future trained classifier.
+
+- The button is on the advert page at any time after screening. Setting the status to Rejected or Withdrawn also asks the question once, because that is usually when the user finds out. It can be dismissed.
+- The answer is stored separately from the screening result, together with the risk level shown at the time. Treating the app's own prediction as the truth was rejected, because the data would only confirm itself. Keeping them separate also measures how often users agree with the screening.
+- One answer per user per advert, and it can be changed.
+- Before any advert text is used for training, users must give consent. Collecting answers does not need it yet; training does.
 
 ## Risk result
 
-Risk levels:
-- Low: score below 30
-- Medium: score 30 to 59
-- High: score 60 or more
+Risk levels: Low, Medium or High, calculated in Python. The thresholds for the new design are set during the evaluation step. The demo rules use Low below 30, Medium 30 to 59 and High 60 or more.
 
 High-risk adverts are not matched unless the user explicitly overrides the warning with a button on the advert page.
 
-The interface states that risk output is not proof of fraud. Low risk is not described as safe.
+The interface states that risk output is not proof of fraud. Low risk is not described as safe. No risk level is shown when screening could not run.
 
 ## Skill matching
 
