@@ -1,6 +1,6 @@
 # Kazi Salama — Project Status
 
-Last updated: 2026-11-28
+Last updated: 2026-11-29
 
 ## Current phase
 
@@ -141,7 +141,17 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - URL submission with SSRF guards and a paste fallback
   - screening runs as a background task with a "Screening…" page
   - "Was this a scam?" feedback stored separately from the screening result
-  - AWS setup so far (2026-11-29): credits checked ($167 remaining, expiring Aug and Dec 2027, Bedrock eligible). Playground test: Claude Sonnet 5.5 and Sonnet 5 return AccessDeniedException; Claude Sonnet 4.6 works and gave a correct answer with exact quotes. Primary model is therefore Sonnet 4.6. Then (2026-11-29): restricted IAM user and policy created, keys stored in `.env` (gitignored, confirmed with `git check-ignore -v .env`), `boto3==1.44.13` installed and added to `requirements.txt`. A test script using only that user's keys got the reply `ready` from `us.anthropic.claude-sonnet-4-6`, and the Global profile was refused with `AccessDeniedException` (both outputs seen). Grok deferred (2026-11-29): xAI requires a payment method and prepaid credits before a key can be created, so the second provider is decided later (options: small top-up, a different provider after checking its data terms, or a second Bedrock model). Still to do: choose the second and third providers, recheck the final November invoice for Bedrock charges, and optionally ask AWS support why Sonnet 5.5 is unavailable. Not committed yet.
+  - AWS setup so far (2026-11-29): credits checked ($167 remaining, expiring Aug and Dec 2027, Bedrock eligible). Playground test: Claude Sonnet 5.5 and Sonnet 5 return AccessDeniedException; Claude Sonnet 4.6 works and gave a correct answer with exact quotes. Primary model is therefore Sonnet 4.6. Then (2026-11-29): restricted IAM user and policy created, keys stored in `.env` (gitignored, confirmed with `git check-ignore -v .env`), `boto3==1.44.13` installed and added to `requirements.txt`. A test script using only that user's keys got the reply `ready` from `us.anthropic.claude-sonnet-4-6`, and the Global profile was refused with `AccessDeniedException` (both outputs seen). Grok deferred (2026-11-29): xAI requires a payment method and prepaid credits before a key can be created, so the second provider is decided later (options: small top-up, a different provider after checking its data terms, or a second Bedrock model). Still to do: choose the second and third providers, recheck the final November invoice for Bedrock charges, and optionally ask AWS support why Sonnet 5.5 is unavailable. Committed as `6853c80` (2026-11-29).
+- Feature 9 step 2 (URL submission), 2026-11-29:
+  - New `profiles/fetch.py`: `fetch_advert_text(url)` using only the standard library. Allows http and https on ports 80 and 443 only, refuses URLs with a user name or password, resolves the host and refuses it unless every resolved address is public (`is_global`, IPv4-mapped IPv6 unwrapped), then connects to the checked IP (pinned, so a second DNS lookup cannot swap in a private address) while sending the real host name and verifying the certificate against it. Limits: 10 s per network operation, 20 s in total, 2 MB, 5 redirects with every target re-checked, text under 200 characters rejected, text cut at 20,000 characters. Scripts, styles and similar tags are dropped when extracting text. Failures raise `FetchError` with a message for the user
+  - `profiles/forms.py`: `AdvertForm` makes `text` optional in the form only (no migration), labels "Advert link" and "Advert text", help text, and `clean()` requires text or a link ("Paste the advert text or give its link.")
+  - `profiles/views.py` `advert_list`: if the text box is empty the link is fetched inside the request (background task comes in step 3); a failed fetch adds an error on the text field asking the user to paste the advert; if text is pasted the link is kept for reference and not fetched; an info message tells the user when text was fetched
+  - `templates/profiles/advert_detail.html`: new "Screened text" `<details>` block showing the stored text (autoescaped) and the source link; `advert_list.html` lead line updated
+  - `profiles/tests.py`: 22 new tests (18 `FetchGuardTests`, 4 `AdvertUrlSubmitTests`), none touch the network (DNS and requests are patched)
+  - `python manage.py test profiles.tests.FetchGuardTests profiles.tests.AdvertUrlSubmitTests`: 22 pass; `python manage.py test`: 216 pass (10 accounts + 206 profiles) (both seen 2026-11-29; the system check inside the test run reported no issues). `makemigrations --check --dry-run` output was not reported; only form labels and help text changed, so no migration is expected
+  - Browser check reported all passing by the user (8 checks): link field, help text and empty-submit error; `http://127.0.0.1:8000/` refused; `http://169.254.169.254/latest/meta-data/` refused; `file:///etc/passwd` refused; a public advert page fetched and shown readably under Screened text; a LinkedIn link failing with a request to paste the text; pasted text winning over a link; dark mode
+  - Slip in my own handover: I estimated 222 tests, but the guard tests number 18, not 24, so the correct total is 216
+  - Not committed yet
 
 ## Code provided, not yet verified
 
@@ -185,6 +195,7 @@ Checked the documentation against the code:
 - Supporting links are not used by matching or the resume yet. They only drive the Supported or Claimed badge.
 - Achievement `date` is required in the form but not the model, so an old undated row can exist and must get a date when edited
 - Django Admin now registers every entry type, but it bypasses the form rules (date ranges, duplicate skills) and does not reset `is_confirmed` when an entry changes. Use it to inspect and fix data, not to add entries.
+- URL fetching runs inside the web request (up to about 20 s) until the background task in step 3. It cannot read pages that need JavaScript or a login, and sites such as LinkedIn usually block it; the user is asked to paste the text. Fetched text is not re-checked after saving: the stored text is what is screened. The fetcher allows ports 80 and 443 only
 - Scam rule weights and thresholds are starting values. They have not been validated against real adverts.
 - Matching only recognises the fixed `KNOWN_SKILLS` list plus the user's confirmed skills. Unusual skills in an advert are missed. No partial-match category yet.
 - LLM extraction is not built. The rule engine and fixed skill list do all the work.
@@ -210,8 +221,8 @@ Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 
 
 Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, one step at a time:
 1. Design recorded in DECISIONS.md (done 2026-11-28)
-2. URL submission with SSRF-safe fetching and a paste fallback (next; does not depend on the LLM choice)
-3. Background task setup: check `django-tasks` supports Django 6.1, configure the database backend, "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
+2. URL submission with SSRF-safe fetching and a paste fallback (done 2026-11-29, not committed yet)
+3. Background task setup (next): check `django-tasks` supports Django 6.1, configure the database backend, "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
 4. External checks: domain age (RDAP; `.ke` support unknown, test first), email domain against the website, NEA licensed list
 5. Screening result model, LLM JSON schema and validation, provider chain (Bedrock → Grok → third provider → no-LLM mode). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
 6. Python scoring and the result page

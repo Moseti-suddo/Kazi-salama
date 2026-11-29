@@ -1,9 +1,15 @@
+import io
+import socket
 from datetime import date, timedelta
+from unittest import mock
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
+
+from . import fetch
+from .fetch import FetchError, fetch_advert_text
 
 from .models import (
     Achievement,
@@ -1704,3 +1710,186 @@ class ProfileWizardTests(TestCase):
     def test_confirm_all_requires_post(self):
         response = self.client.get(reverse("review_confirm_all"))
         self.assertEqual(response.status_code, 405)
+
+LONG_TEXT = "Junior Python and Django developer wanted in Nairobi. " * 6
+
+
+def fake_dns(mapping):
+    def getaddrinfo(host, port, *args, **kwargs):
+        if host not in mapping:
+            raise socket.gaierror("not found")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in mapping[host]]
+    return getaddrinfo
+
+
+def html_page(text=LONG_TEXT):
+    return (200, None, "text/html; charset=utf-8", f"<p>{text}</p>".encode())
+
+
+class FakeResponse:
+    def __init__(self, body, length=None):
+        self._body = io.BytesIO(body)
+        self._length = length
+
+    def getheader(self, name, default=None):
+        return self._length if name == "Content-Length" else default
+
+    def read(self, size):
+        return self._body.read(size)
+
+
+class FetchGuardTests(SimpleTestCase):
+    def assert_refused(self, url, dns=None):
+        dns = dns or {}
+        with mock.patch.object(fetch.socket, "getaddrinfo", fake_dns(dns)), \
+                mock.patch.object(fetch, "_request") as request:
+            with self.assertRaises(FetchError):
+                fetch_advert_text(url)
+            request.assert_not_called()
+
+    def test_refuses_other_schemes(self):
+        self.assert_refused("file:///etc/passwd")
+        self.assert_refused("ftp://example.com/advert")
+
+    def test_refuses_credentials_in_url(self):
+        self.assert_refused("http://user:pass@jobs.example.com/", {"jobs.example.com": ["93.184.216.34"]})
+
+    def test_refuses_non_standard_port(self):
+        self.assert_refused("http://jobs.example.com:8080/", {"jobs.example.com": ["93.184.216.34"]})
+
+    def test_refuses_private_and_internal_addresses(self):
+        for ip in ["127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "169.254.169.254",
+                   "100.64.0.1", "0.0.0.0", "::1", "::ffff:127.0.0.1", "fe80::1"]:
+            with self.subTest(ip=ip):
+                self.assert_refused("http://jobs.example.com/", {"jobs.example.com": [ip]})
+
+    def test_refuses_when_any_resolved_address_is_private(self):
+        self.assert_refused(
+            "http://jobs.example.com/", {"jobs.example.com": ["93.184.216.34", "127.0.0.1"]}
+        )
+
+    def test_unknown_host(self):
+        self.assert_refused("http://no-such-host.example/")
+
+    def test_connects_to_the_checked_ip(self):
+        dns = {"jobs.example.com": ["93.184.216.34"]}
+        with mock.patch.object(fetch.socket, "getaddrinfo", fake_dns(dns)), \
+                mock.patch.object(fetch, "_request", return_value=html_page()) as request:
+            text = fetch_advert_text("https://jobs.example.com/job/1?ref=a")
+        scheme, host, ip, port, target, _ = request.call_args.args
+        self.assertEqual((scheme, host, ip, port, target),
+                         ("https", "jobs.example.com", "93.184.216.34", 443, "/job/1?ref=a"))
+        self.assertIn("Junior Python and Django developer", text)
+
+    def test_redirect_to_private_address_is_refused(self):
+        dns = {"jobs.example.com": ["93.184.216.34"], "internal.example.com": ["10.0.0.5"]}
+        redirect = (302, "http://internal.example.com/admin", "", b"")
+        with mock.patch.object(fetch.socket, "getaddrinfo", fake_dns(dns)), \
+                mock.patch.object(fetch, "_request", return_value=redirect) as request:
+            with self.assertRaises(FetchError):
+                fetch_advert_text("http://jobs.example.com/")
+        self.assertEqual(request.call_count, 1)
+
+    def test_relative_redirect_is_followed(self):
+        dns = {"jobs.example.com": ["93.184.216.34"]}
+        replies = [(301, "/job/42", "", b""), html_page()]
+        with mock.patch.object(fetch.socket, "getaddrinfo", fake_dns(dns)), \
+                mock.patch.object(fetch, "_request", side_effect=replies) as request:
+            fetch_advert_text("http://jobs.example.com/old")
+        self.assertEqual(request.call_args.args[4], "/job/42")
+
+    def test_too_many_redirects(self):
+        dns = {"jobs.example.com": ["93.184.216.34"]}
+        loop = (302, "http://jobs.example.com/again", "", b"")
+        with mock.patch.object(fetch.socket, "getaddrinfo", fake_dns(dns)), \
+                mock.patch.object(fetch, "_request", return_value=loop) as request:
+            with self.assertRaises(FetchError):
+                fetch_advert_text("http://jobs.example.com/")
+        self.assertEqual(request.call_count, fetch.MAX_REDIRECTS + 1)
+
+    def test_error_status(self):
+        dns = {"jobs.example.com": ["93.184.216.34"]}
+        with mock.patch.object(fetch.socket, "getaddrinfo", fake_dns(dns)), \
+                mock.patch.object(fetch, "_request", return_value=(404, None, "text/html", b"")):
+            with self.assertRaises(FetchError):
+                fetch_advert_text("http://jobs.example.com/")
+
+    def test_rejects_non_html(self):
+        with self.assertRaises(FetchError):
+            fetch._page_text(b"%PDF-1.7", "application/pdf")
+        with self.assertRaises(FetchError):
+            fetch._page_text(LONG_TEXT.encode(), "")
+
+    def test_rejects_too_little_text(self):
+        with self.assertRaises(FetchError):
+            fetch._page_text(b"<p>Please sign in</p>", "text/html")
+
+    def test_html_to_text_drops_scripts_and_decodes_entities(self):
+        html = (
+            "<html><head><style>p{color:red}</style><script>alert(1)</script></head>"
+            f"<body><h1>Data Analyst</h1><p>Tea &amp; coffee provided.</p><p>{LONG_TEXT}</p></body></html>"
+        )
+        text = fetch._page_text(html.encode(), "text/html")
+        self.assertIn("Data Analyst\nTea & coffee provided.", text)
+        self.assertNotIn("alert", text)
+        self.assertNotIn("color:red", text)
+
+    def test_charset_is_respected(self):
+        body = f"<p>Café attendant. {LONG_TEXT}</p>".encode("latin-1")
+        self.assertIn("Café", fetch._page_text(body, "text/html; charset=ISO-8859-1"))
+
+    def test_text_is_truncated(self):
+        text = fetch._page_text(("x" * 30_000).encode(), "text/plain")
+        self.assertEqual(len(text), fetch.MAX_TEXT)
+
+    def test_size_limit_from_content_length(self):
+        with mock.patch.object(fetch, "MAX_BYTES", 10):
+            with self.assertRaises(FetchError):
+                fetch._read_limited(FakeResponse(b"small", length="11"), deadline=float("inf"))
+
+    def test_size_limit_while_reading(self):
+        with mock.patch.object(fetch, "MAX_BYTES", 10):
+            with self.assertRaises(FetchError):
+                fetch._read_limited(FakeResponse(b"x" * 11), deadline=float("inf"))
+
+
+class AdvertUrlSubmitTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("amina", "amina@example.com", PASSWORD)
+        self.client.force_login(self.user)
+        self.profile = CareerProfile.objects.create(user=self.user, full_name="Amina Otieno")
+        self.url = reverse("advert_list")
+
+    def post(self, **data):
+        fields = {"title": "Junior Developer", "company": "", "source_url": "", "text": "", "deadline": ""}
+        fields.update(data)
+        return self.client.post(self.url, fields, follow=True)
+
+    @mock.patch("profiles.views.fetch_advert_text", return_value=LONG_TEXT)
+    def test_link_only_fetches_and_saves_text(self, fetch_mock):
+        response = self.post(source_url="https://jobs.example.com/1")
+        fetch_mock.assert_called_once_with("https://jobs.example.com/1")
+        advert = self.profile.adverts.get()
+        self.assertEqual(advert.text, LONG_TEXT)
+        self.assertEqual(advert.source_url, "https://jobs.example.com/1")
+        self.assertContains(response, "fetched from the link")
+        self.assertContains(response, "Screened text")
+
+    @mock.patch("profiles.views.fetch_advert_text", side_effect=FetchError("The site could not be found."))
+    def test_failed_fetch_asks_for_pasted_text(self, fetch_mock):
+        response = self.post(source_url="https://jobs.example.com/1")
+        self.assertEqual(self.profile.adverts.count(), 0)
+        self.assertContains(response, "Please paste the advert text instead.")
+
+    @mock.patch("profiles.views.fetch_advert_text")
+    def test_pasted_text_wins_and_link_is_not_fetched(self, fetch_mock):
+        self.post(source_url="https://jobs.example.com/1", text="Pasted advert for a Python role.")
+        fetch_mock.assert_not_called()
+        self.assertEqual(self.profile.adverts.get().text, "Pasted advert for a Python role.")
+
+    @mock.patch("profiles.views.fetch_advert_text")
+    def test_needs_text_or_link(self, fetch_mock):
+        response = self.post()
+        fetch_mock.assert_not_called()
+        self.assertEqual(self.profile.adverts.count(), 0)
+        self.assertContains(response, "Paste the advert text or give its link.")

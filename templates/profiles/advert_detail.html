@@ -19,6 +19,11 @@
 {% endif %}
 <p class="muted">This is a warning indicator, not proof of fraud.</p>
 
+<details>
+    <summary>Screened text{% if advert.source_url %} (from <a href="{{ advert.source_url }}" target="_blank" rel="noopener noreferrer">the advert link</a>){% endif %}</summary>
+    <p style="white-space: pre-line;">{{ advert.text }}</p>
+</details>
+
 <h2>Skill match</h2>
 {% if advert.match_score == None %}
     <p>Matching was skipped because this advert is High risk.</p>

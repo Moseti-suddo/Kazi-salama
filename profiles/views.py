@@ -30,6 +30,7 @@ from .models import (
     Skill,
 )
 from .scam import screen_advert
+from .fetch import FetchError, fetch_advert_text
 
 
 def get_profile(user):
@@ -603,14 +604,27 @@ def advert_list(request):
         if form.is_valid():
             advert = form.save(commit=False)
             advert.profile = profile
-            risk = screen_advert(advert.text)
-            advert.risk_level = risk["level"]
-            advert.risk_score = risk["score"]
-            advert.indicators = risk["indicators"]
-            if risk["level"] != "High":
-                _run_match(advert)
-            advert.save()
-            return redirect("advert_detail", pk=advert.pk)
+            fetched = False
+            if not advert.text:
+                try:
+                    advert.text = fetch_advert_text(advert.source_url)
+                    fetched = True
+                except FetchError as exc:
+                    form.add_error("text", f"{exc} Please paste the advert text instead.")
+            if not form.errors:
+                risk = screen_advert(advert.text)
+                advert.risk_level = risk["level"]
+                advert.risk_score = risk["score"]
+                advert.indicators = risk["indicators"]
+                if risk["level"] != "High":
+                    _run_match(advert)
+                advert.save()
+                if fetched:
+                    messages.info(
+                        request,
+                        "The advert text was fetched from the link. Check it under Screened text.",
+                    )
+                return redirect("advert_detail", pk=advert.pk)
     else:
         form = AdvertForm()
     return render(
@@ -618,7 +632,6 @@ def advert_list(request):
         "profiles/advert_list.html",
         {"adverts": Advert.objects.filter(profile=profile), "form": form},
     )
-
 
 @login_required
 def advert_detail(request, pk):

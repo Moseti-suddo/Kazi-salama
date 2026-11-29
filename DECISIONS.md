@@ -172,6 +172,15 @@ The user can submit a URL instead of pasting text. The server fetches a user-sup
 
 Many job boards (LinkedIn, BrighterMonday) block scrapers or need JavaScript. When a fetch fails or returns too little text, the user is asked to paste the advert instead. Browser automation was rejected as heavy and fragile for the MVP.
 
+**Built 2026-11-29 (`profiles/fetch.py`).** Choices and rejected alternatives:
+- **Standard library `http.client`, not `requests`.** The key defence is connecting to the IP address that was checked, not looking the name up again. Otherwise an attacker's DNS can answer "public" for the check and "127.0.0.1" for the connection (DNS rebinding). `requests` has no simple way to pin the IP and would add a dependency. For HTTPS the certificate is still verified against the real host name.
+- **Every resolved address must be public**, not only the first, because a host can return a public and a private address together. `ipaddress.is_global` is used instead of a hand-written list of ranges, which is easy to leave a range out of. IPv4-mapped IPv6 addresses (`::ffff:127.0.0.1`) are unwrapped before the check.
+- **Ports 80 and 443 only, and no user name or password in the URL.** Any other port would let the server probe other services on public hosts; real job boards do not need them.
+- **Limits:** 10 s per network operation, 20 s in total, 2 MB, 5 redirects (each target goes through the full check again). Text shorter than 200 characters counts as failed, because it usually means a login wall or a JavaScript-only page. Text is cut at 20,000 characters to bound later LLM cost.
+- **Pasted text wins over the link.** The page is fetched only when the text box is empty; fetching anyway and overwriting would discard what the user typed. The link is then kept for reference. `text` is optional in the form only, so no migration was needed.
+- **The fetched text is shown on the advert page** (Screened text), autoescaped, so the user can see exactly what was screened and a page's HTML is never run.
+- Until step 3, the fetch runs inside the request. A background task replaces this.
+
 ## Background screening (2026-11-28, Feature 9)
 
 Fetching, the external checks and the LLM can take 5 to 20 seconds or more. Screening runs as a background task: the advert page shows "Screening…" and updates when the result is ready, so a slow provider does not hold a web worker.

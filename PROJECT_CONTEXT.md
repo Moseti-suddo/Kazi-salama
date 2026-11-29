@@ -58,7 +58,9 @@ Built so far: step 1, step 2 (as section pages with a progress strip, Back and N
 
 Edit and remove exist for personal details (edit only), Education, Experience, Projects, Skills, Certifications and Achievements.
 
-Not built: a separate Save Draft button or incomplete entries, URL submission, partial matches, supporting profile evidence in match results (skills can be linked to supporting entries, but matching does not use the links yet), notes form, next action, reminder date, status history.
+URL submission is built (`profiles/fetch.py`, SSRF-guarded; an advert can be submitted by link or by pasted text).
+
+Not built: a separate Save Draft button or incomplete entries, partial matches, supporting profile evidence in match results (skills can be linked to supporting entries, but matching does not use the links yet), notes form, next action, reminder date, status history.
 
 ## 4. Career Profile Sections
 
@@ -309,7 +311,8 @@ Profiles app files:
 - `profiles/context_processors.py` (`wizard`: progress strip, Back and Next)
 - `profiles/scam.py` (scam rules)
 - `profiles/matching.py` (skill matching)
-- `profiles/tests.py` (184 tests: 5 scam/matching, 17 profile page, 20 education page, 23 experience page, 25 project page, 24 skill page, 17 certification page, 15 achievement page, 12 resume page, 5 certification expiry, 21 wizard and review)
+- `profiles/fetch.py` (SSRF-guarded fetching of an advert page and text extraction)
+- `profiles/tests.py` (206 tests: 5 scam/matching, 17 profile page, 20 education page, 23 experience page, 25 project page, 24 skill page, 17 certification page, 15 achievement page, 12 resume page, 5 certification expiry, 21 wizard and review, 18 fetch guard, 4 advert URL submit)
 - `profiles/migrations/0001` to `0011` (0008, 0009 and 0010 change Education, Experience and Project ordering only and run no SQL; 0011 adds the three skill-evidence join tables and sets Certification and Achievement ordering)
 
 Templates (Django searches both folders: `DIRS` and `APP_DIRS`):

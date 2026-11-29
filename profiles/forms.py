@@ -290,7 +290,28 @@ class AdvertForm(forms.ModelForm):
     class Meta:
         model = Advert
         fields = ["title", "company", "source_url", "text", "deadline"]
+        labels = {"source_url": "Advert link", "text": "Advert text"}
+        help_texts = {
+            "source_url": "Give the link and leave the text empty to fetch the page. "
+            "Some sites, such as LinkedIn, block this; paste the text instead.",
+            "text": "Paste the full advert. If you fill this in, the link is kept "
+            "for reference and not fetched.",
+        }
         widgets = {
             "text": forms.Textarea(attrs={"rows": 10}),
-            "deadline": forms.DateInput(attrs={"type": "date"}),
+            "deadline": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["text"].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        if (
+            not cleaned.get("text")
+            and not cleaned.get("source_url")
+            and "source_url" not in self.errors
+        ):
+            raise forms.ValidationError("Paste the advert text or give its link.")
+        return cleaned
