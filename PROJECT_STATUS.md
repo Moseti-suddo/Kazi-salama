@@ -160,8 +160,8 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - Slips fixed during the build: `INSTALLED_APPS` first got `accounts` and `profiles` twice (my snippet showed them as context; Django refused to start with "Application labels aren't unique"); I used the module name `django_tasks_db` where the app label is `django_tasks_database`; a second terminal ran without the venv and failed with `KeyError: 'DJANGO_SECRET_KEY'` (system Django 5.2 was used, the Known issue below)
   - `python manage.py check`: no issues; `makemigrations --check --dry-run`: `No changes detected` (both seen 2026-11-29); `showmigrations django_tasks_database`: 21 migrations, applied with `migrate django_tasks_database` (output seen)
   - Throwaway proof, run by the user from `/tmp/queue_test.py` through `manage.py shell` with `python manage.py db_worker` in another terminal: `add(2, 3)` became `SUCCESSFUL` with return value 5, and `boom()` became `FAILED` with a stored `ValueError` traceback. I read the table afterwards: both rows present with `enqueued_at`, `started_at` and `finished_at` set
-  - The scratch module `profiles/scratch_tasks.py` and the two test rows in `django_tasks_database_dbtaskresult` are still to be removed
-  - Not committed yet
+  - Cleanup done 2026-11-30: `profiles/scratch_tasks.py` deleted (confirmed gone); the two test rows deleted (`DELETE 2`, then a count of 0, output seen). PostgreSQL had stopped overnight and was restarted with `sudo systemctl start postgresql`
+  - Committed as `3a6f1e0` (2026-11-30)
 
 ## Code provided, not yet verified
 
@@ -232,7 +232,7 @@ Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 
 Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, one step at a time:
 1. Design recorded in DECISIONS.md (done 2026-11-28)
 2. URL submission with SSRF-safe fetching and a paste fallback (done and committed as `328927a`, 2026-11-29)
-3. Background task setup: backend installed and proven 2026-11-29 (see "Feature 9 step 3a" above). Still to do: the real screening task in `profiles/tasks.py`, "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
+3. Background task setup: backend installed, proven and committed (step 3a, `3a6f1e0`). **Next (step 3b), decided with the user 2026-11-30:** the real screening task in `profiles/tasks.py`. It fetches the page when only a link was given, runs the existing regex screening and matching, and stores the result, so the "Screening…" page and polling work end to end. The LLM is added right after as its own step (the user wants it soon), replacing the regex screening inside the same task. The advert needs a status field (screening, done, failed) and a migration, which must be designed and shown to the user first. Also to do in 3b: "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
 4. External checks: domain age (RDAP; `.ke` support unknown, test first), email domain against the website, NEA licensed list
 5. Screening result model, LLM JSON schema and validation, provider chain (Bedrock → Grok → third provider → no-LLM mode). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
 6. Python scoring and the result page
