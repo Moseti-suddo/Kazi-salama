@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'accounts.apps.AccountsConfig',
     'profiles.apps.ProfilesConfig',
+    'django_tasks_db',
 ]
 
 MIDDLEWARE = [
@@ -140,5 +141,13 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
+
+TASKS = {
+    "default": {
+        "BACKEND": "django_tasks_db.DatabaseBackend",
+        "QUEUES": ["default"],
+    }
+}
+
 LOGIN_REDIRECT_URL = "profile_edit"
 LOGOUT_REDIRECT_URL = "login"

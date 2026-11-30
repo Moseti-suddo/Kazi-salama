@@ -148,9 +148,19 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - `profiles/views.py` `advert_list`: if the text box is empty the link is fetched inside the request (background task comes in step 3); a failed fetch adds an error on the text field asking the user to paste the advert; if text is pasted the link is kept for reference and not fetched; an info message tells the user when text was fetched
   - `templates/profiles/advert_detail.html`: new "Screened text" `<details>` block showing the stored text (autoescaped) and the source link; `advert_list.html` lead line updated
   - `profiles/tests.py`: 22 new tests (18 `FetchGuardTests`, 4 `AdvertUrlSubmitTests`), none touch the network (DNS and requests are patched)
-  - `python manage.py test profiles.tests.FetchGuardTests profiles.tests.AdvertUrlSubmitTests`: 22 pass; `python manage.py test`: 216 pass (10 accounts + 206 profiles) (both seen 2026-11-29; the system check inside the test run reported no issues). `makemigrations --check --dry-run` output was not reported; only form labels and help text changed, so no migration is expected
+  - `python manage.py test profiles.tests.FetchGuardTests profiles.tests.AdvertUrlSubmitTests`: 22 pass; `python manage.py test`: 216 pass (10 accounts + 206 profiles) (both seen 2026-11-29; the system check inside the test run reported no issues). see the migration check below
   - Browser check reported all passing by the user (8 checks): link field, help text and empty-submit error; `http://127.0.0.1:8000/` refused; `http://169.254.169.254/latest/meta-data/` refused; `file:///etc/passwd` refused; a public advert page fetched and shown readably under Screened text; a LinkedIn link failing with a request to paste the text; pasted text winning over a link; dark mode
   - Slip in my own handover: I estimated 222 tests, but the guard tests number 18, not 24, so the correct total is 216
+  - `makemigrations --check --dry-run`: `No changes detected` (seen 2026-11-29)
+  - Committed as `328927a` (2026-11-29)
+
+- Feature 9 step 3a (task backend), 2026-11-29:
+  - Installed `django-tasks-db==0.13.0` (not `django-tasks`, which is only a backport for older Django). Added to `requirements.txt`
+  - `config/settings.py`: `'django_tasks_db'` added to `INSTALLED_APPS` and `TASKS = {"default": {"BACKEND": "django_tasks_db.DatabaseBackend", "QUEUES": ["default"]}}`
+  - Slips fixed during the build: `INSTALLED_APPS` first got `accounts` and `profiles` twice (my snippet showed them as context; Django refused to start with "Application labels aren't unique"); I used the module name `django_tasks_db` where the app label is `django_tasks_database`; a second terminal ran without the venv and failed with `KeyError: 'DJANGO_SECRET_KEY'` (system Django 5.2 was used, the Known issue below)
+  - `python manage.py check`: no issues; `makemigrations --check --dry-run`: `No changes detected` (both seen 2026-11-29); `showmigrations django_tasks_database`: 21 migrations, applied with `migrate django_tasks_database` (output seen)
+  - Throwaway proof, run by the user from `/tmp/queue_test.py` through `manage.py shell` with `python manage.py db_worker` in another terminal: `add(2, 3)` became `SUCCESSFUL` with return value 5, and `boom()` became `FAILED` with a stored `ValueError` traceback. I read the table afterwards: both rows present with `enqueued_at`, `started_at` and `finished_at` set
+  - The scratch module `profiles/scratch_tasks.py` and the two test rows in `django_tasks_database_dbtaskresult` are still to be removed
   - Not committed yet
 
 ## Code provided, not yet verified
@@ -221,8 +231,8 @@ Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 
 
 Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, one step at a time:
 1. Design recorded in DECISIONS.md (done 2026-11-28)
-2. URL submission with SSRF-safe fetching and a paste fallback (done 2026-11-29, not committed yet)
-3. Background task setup (next): check `django-tasks` supports Django 6.1, configure the database backend, "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
+2. URL submission with SSRF-safe fetching and a paste fallback (done and committed as `328927a`, 2026-11-29)
+3. Background task setup: backend installed and proven 2026-11-29 (see "Feature 9 step 3a" above). Still to do: the real screening task in `profiles/tasks.py`, "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
 4. External checks: domain age (RDAP; `.ke` support unknown, test first), email domain against the website, NEA licensed list
 5. Screening result model, LLM JSON schema and validation, provider chain (Bedrock → Grok → third provider → no-LLM mode). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
 6. Python scoring and the result page
