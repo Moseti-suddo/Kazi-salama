@@ -1,0 +1,10 @@
+{% if finished %}
+<div id="screening">
+    <p>Screening finished. <a href="{% url 'advert_detail' advert.pk %}">Show the result</a>.</p>
+</div>
+{% else %}
+<div id="screening" hx-get="{% url 'advert_screening' advert.pk %}" hx-trigger="every 2s" hx-swap="outerHTML">
+    <p><span class="badge">Screening…</span></p>
+    <p class="muted">Checking this advert. This page updates on its own; if it doesn't, reload it.</p>
+</div>
+{% endif %}

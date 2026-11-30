@@ -21,3 +21,10 @@ def match_skills(text, confirmed_names):
     missing = sorted(required - confirmed)
     score = round(100 * len(matched) / len(required)) if required else 0
     return {"matched": matched, "missing": missing, "score": score}
+
+def apply_match(advert):
+    names = advert.profile.skills.filter(is_confirmed=True).values_list("name", flat=True)
+    result = match_skills(advert.text, names)
+    advert.matched = result["matched"]
+    advert.missing = result["missing"]
+    advert.match_score = result["score"]

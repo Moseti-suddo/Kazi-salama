@@ -4,6 +4,19 @@
 <h1>{{ advert.title }}</h1>
 <p class="lead">{{ advert.company }}</p>
 
+{% if advert.screening_status == "screening" %}
+<h2>Scam-risk screening</h2>
+{% include "profiles/_screening.html" %}
+{% elif advert.screening_status == "failed" %}
+<h2>Scam-risk screening</h2>
+<p><span class="badge warn">Screening failed</span></p>
+<p>{{ advert.screening_error }}</p>
+<p class="muted">Paste the advert text below to screen it.</p>
+<form method="post" action="{% url 'advert_retry' advert.pk %}">{% csrf_token %}
+    {{ retry_form.as_p }}
+    <button type="submit">Screen again</button>
+</form>
+{% else %}
 <h2>Scam-risk screening</h2>
 <p><span class="badge {% if advert.risk_level == 'Low' %}ok{% else %}warn{% endif %}">{{ advert.risk_level }} risk</span>
    <span class="muted">score {{ advert.risk_score }}/100</span></p>
@@ -42,6 +55,7 @@
 <h2>Tailored resume</h2>
 <p class="muted">Built from your confirmed entries only, reordered to fit this advert.</p>
 <a class="btn-new" style="display:inline-flex; padding: 11px 24px;" href="{% url 'advert_resume' advert.pk %}" target="_blank">Generate resume</a>
+{% endif %}
 {% endif %}
 
 <h2>Application status</h2>

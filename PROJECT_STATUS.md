@@ -1,6 +1,6 @@
 # Kazi Salama — Project Status
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 ## Current phase
 
@@ -163,6 +163,21 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - Cleanup done 2026-11-30: `profiles/scratch_tasks.py` deleted (confirmed gone); the two test rows deleted (`DELETE 2`, then a count of 0, output seen). PostgreSQL had stopped overnight and was restarted with `sudo systemctl start postgresql`
   - Committed as `3a6f1e0` (2026-11-30)
 
+- Feature 9 step 3b (screening task, polling page, retry), 2026-11-30:
+  - `profiles/models.py`: `Advert.ScreeningStatus` (screening, done, failed), `screening_status` (default `done`, so adverts that existed before are finished) and `screening_error` (300 characters). Migration `0012_advert_screening_error_advert_screening_status`: two column additions, `sqlmigrate` checked before applying. `Advert.status` is still the application status; the new field is separate
+  - `profiles/matching.py`: new `apply_match(advert)`, moved out of `views.py` (`_run_match`) so `tasks.py` can use it without a circular import
+  - New `profiles/tasks.py`: `screen_advert_task(advert_id)`. Returns early if the advert is deleted or no longer `screening`. Fetches the page if there is no text, runs `screen_advert` and `apply_match` (matching skipped for High), sets `done`. A `FetchError` sets `failed` with its message. Any other exception sets `failed` with a generic message and is re-raised, so the backend keeps the traceback
+  - `config/settings.py`: `TASK_BACKEND` environment variable. `immediate` (default) runs the task inside the request; `database` uses `django_tasks_db.DatabaseBackend` and needs `python manage.py db_worker`. `STATICFILES_DIRS` added
+  - HTMX 2.0.11 added as a local file `static/js/htmx.min.js` (from `npm pack htmx.org@2.0.11`), loaded in `templates/base.html`. No CDN, no `django-htmx` package
+  - `profiles/views.py`: `advert_list` saves the advert as `screening` and enqueues the task with `transaction.on_commit`; no fetching or screening in the request any more. New `advert_screening` (poll endpoint: returns the "Screening…" fragment, or `HX-Refresh: true` once finished) and `advert_retry` (POST, only for a failed advert: pasted text, re-queues the same advert). `advert_override` only works on a `done` advert
+  - `profiles/forms.py`: new `AdvertRetryForm` (required `text`)
+  - `profiles/urls.py`: `/adverts/<id>/screening/` and `/adverts/<id>/retry/`
+  - Templates: new `templates/profiles/_screening.html`; `advert_detail.html` shows Screening…, Failed (error and paste box) or the existing result; `advert_list.html` badges for the three states
+  - `profiles/tests.py`: 8 `ScreeningTaskTests`, 9 `AdvertScreeningPageTests`; `AdvertUrlSubmitTests` rewritten for the task flow
+  - `python manage.py test`: 233 pass (10 accounts + 223 profiles); `makemigrations --check --dry-run`: `No changes detected` (all seen 2026-11-30)
+  - Slips fixed during the build: `apply_match(advert)(advert)` in `advert_override` (found by reading the diff; the targeted tests did not cover the override button); `AdvertRetryForm` pasted inside `AdvertForm`, which gave `AdvertForm` the wrong methods and failed 4 tests; `LOGIN_REDIRECT_URL` and `LOGOUT_REDIRECT_URL` lost from `settings.py` when `TASKS` was replaced, which failed 2 accounts tests
+  - **Browser check not done yet.** To do, default backend: pasted text, link only, LinkedIn link then retry, blank retry, list badges, dark mode. Then with `TASK_BACKEND=database` and `db_worker` in a second terminal: "Screening…" turns into the result by itself, a stopped worker leaves it on "Screening…", polling every 2 s and stopping after the reload
+
 ## Code provided, not yet verified
 
 - High-risk path: matching skipped, override button
@@ -205,7 +220,9 @@ Checked the documentation against the code:
 - Supporting links are not used by matching or the resume yet. They only drive the Supported or Claimed badge.
 - Achievement `date` is required in the form but not the model, so an old undated row can exist and must get a date when edited
 - Django Admin now registers every entry type, but it bypasses the form rules (date ranges, duplicate skills) and does not reset `is_confirmed` when an entry changes. Use it to inspect and fix data, not to add entries.
-- URL fetching runs inside the web request (up to about 20 s) until the background task in step 3. It cannot read pages that need JavaScript or a login, and sites such as LinkedIn usually block it; the user is asked to paste the text. Fetched text is not re-checked after saving: the stored text is what is screened. The fetcher allows ports 80 and 443 only
+- `TASK_BACKEND` defaults to `immediate`, which runs screening inside the request. A deployment must set `TASK_BACKEND=database` and run `db_worker`, or a slow fetch holds a web worker for up to about 20 s. Any unknown value falls back to `immediate`
+- A failed screening keeps the advert; the user pastes text on the advert page to retry. The old behaviour (staying on the form with an error, nothing saved) is gone. The "fetched from the link" message was removed because the fetch no longer happens in the request
+- URL fetching cannot read pages that need JavaScript or a login, and sites such as LinkedIn usually block it; the user is asked to paste the text. Fetched text is not re-checked after saving: the stored text is what is screened. The fetcher allows ports 80 and 443 only
 - Scam rule weights and thresholds are starting values. They have not been validated against real adverts.
 - Matching only recognises the fixed `KNOWN_SKILLS` list plus the user's confirmed skills. Unusual skills in an advert are missed. No partial-match category yet.
 - LLM extraction is not built. The rule engine and fixed skill list do all the work.
@@ -232,7 +249,7 @@ Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 
 Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, one step at a time:
 1. Design recorded in DECISIONS.md (done 2026-11-28)
 2. URL submission with SSRF-safe fetching and a paste fallback (done and committed as `328927a`, 2026-11-29)
-3. Background task setup: backend installed, proven and committed (step 3a, `3a6f1e0`). **Next (step 3b), decided with the user 2026-11-30:** the real screening task in `profiles/tasks.py`. It fetches the page when only a link was given, runs the existing regex screening and matching, and stores the result, so the "Screening…" page and polling work end to end. The LLM is added right after as its own step (the user wants it soon), replacing the regex screening inside the same task. The advert needs a status field (screening, done, failed) and a migration, which must be designed and shown to the user first. The user approved (2026-11-30) adding a development setting later in 3b so the task backend can be switched by environment: the immediate backend (runs the task inside the request, no worker needed) for everyday development, and `django_tasks_db.DatabaseBackend` with `db_worker` when testing real background behaviour. Explain and show the change before applying it; tests must not need a worker. Also to do in 3b: "Screening…" page with polling (HTMX or plain JavaScript, to be decided)
+3. Background screening: backend installed and proven (step 3a, `3a6f1e0`); screening task, `TASK_BACKEND` switch, HTMX polling page and retry form built and tested (step 3b, 233 tests pass). **Remaining for step 3: the browser check listed under step 3b above.** The LLM is added right after as its own step (the user wants it soon), replacing the regex screening inside the same task. Polling is HTMX, vendored in `static/js/` (decided with the user 2026-11-30)
 4. External checks: domain age (RDAP; `.ke` support unknown, test first), email domain against the website, NEA licensed list
 5. Screening result model, LLM JSON schema and validation, provider chain (Bedrock → Grok → third provider → no-LLM mode). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
 6. Python scoring and the result page

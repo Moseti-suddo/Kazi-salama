@@ -250,7 +250,8 @@ Currently stored on the Advert record: status, deadline, notes field. The rest i
 - PostgreSQL Python driver: psycopg 3.3.9
 - Frontend: Django templates with plain CSS in `templates/base.html`
 - Styling: Tailwind CSS, to be added later
-- Interactivity: HTMX, to be added later
+- Interactivity: HTMX 2.0.11, vendored in `static/js/htmx.min.js`, used only for the advert screening poll so far
+- Background tasks: Django `django.tasks` with the `TASK_BACKEND` environment variable (`immediate` by default; `database` uses `django-tasks-db` and `python manage.py db_worker`)
 - Node.js: 24.21.0
 - npm: 12.2.0
 - Git: 2.53.0
@@ -312,7 +313,8 @@ Profiles app files:
 - `profiles/scam.py` (scam rules)
 - `profiles/matching.py` (skill matching)
 - `profiles/fetch.py` (SSRF-guarded fetching of an advert page and text extraction)
-- `profiles/tests.py` (206 tests: 5 scam/matching, 17 profile page, 20 education page, 23 experience page, 25 project page, 24 skill page, 17 certification page, 15 achievement page, 12 resume page, 5 certification expiry, 21 wizard and review, 18 fetch guard, 4 advert URL submit)
+- `profiles/tasks.py` (`screen_advert_task`: fetch if needed, screen, match, store the result)
+- `profiles/tests.py` (223 tests: 5 scam/matching, 17 profile page, 20 education page, 23 experience page, 25 project page, 24 skill page, 17 certification page, 15 achievement page, 12 resume page, 5 certification expiry, 21 wizard and review, 18 fetch guard, 4 advert URL submit, 8 screening task, 9 advert screening page; 233 with the 10 accounts tests)
 - `profiles/migrations/0001` to `0011` (0008, 0009 and 0010 change Education, Experience and Project ordering only and run no SQL; 0011 adds the three skill-evidence join tables and sets Certification and Achievement ordering)
 
 Templates (Django searches both folders: `DIRS` and `APP_DIRS`):
@@ -424,6 +426,8 @@ Working browser routes:
 - `/profile/review/confirm-all/` — POST, confirm everything pending
 - `/adverts/` — list adverts and screen a new one
 - `/adverts/<id>/` — risk result, match result, status update, resume link, delete
+- `/adverts/<id>/screening/` — poll endpoint (HTMX): "Screening…" fragment, or a page refresh once finished
+- `/adverts/<id>/retry/` — POST, paste text to re-screen a failed advert
 - `/adverts/<id>/override/` — POST, match a High-risk advert anyway
 - `/adverts/<id>/status/` — POST, update application status
 - `/adverts/<id>/delete/` — POST, delete advert

@@ -16,9 +16,9 @@ SQLite was rejected for the MVP because PostgreSQL better matches the project de
 
 Django templates are the initial frontend, with plain CSS in `base.html` (cream/sage/green/coral palette, Instrument Serif and Inter, dark mode toggle).
 
-Tailwind CSS and HTMX are still deferred:
+Tailwind CSS is still deferred; HTMX was brought in on 2026-11-30 for the advert "Screening…" polling and is used nowhere else yet:
 - Tailwind CSS: consistent styling and responsive layouts
-- HTMX: small server-driven interactions without a separate React application
+- HTMX: small server-driven interactions without a separate React application (vendored in `static/js/`)
 
 Plain CSS was used for the demo because it needed no build step. Tailwind remains a later option.
 
@@ -179,7 +179,7 @@ Many job boards (LinkedIn, BrighterMonday) block scrapers or need JavaScript. Wh
 - **Limits:** 10 s per network operation, 20 s in total, 2 MB, 5 redirects (each target goes through the full check again). Text shorter than 200 characters counts as failed, because it usually means a login wall or a JavaScript-only page. Text is cut at 20,000 characters to bound later LLM cost.
 - **Pasted text wins over the link.** The page is fetched only when the text box is empty; fetching anyway and overwriting would discard what the user typed. The link is then kept for reference. `text` is optional in the form only, so no migration was needed.
 - **The fetched text is shown on the advert page** (Screened text), autoescaped, so the user can see exactly what was screened and a page's HTML is never run.
-- Until step 3, the fetch runs inside the request. A background task replaces this.
+- Since step 3b the fetch runs inside the screening task, not the web request (see Background screening). A failed fetch no longer stays on the form; the advert is kept as failed and the user pastes the text there.
 
 ## Background screening (2026-11-28, Feature 9)
 
@@ -187,7 +187,14 @@ Fetching, the external checks and the LLM can take 5 to 20 seconds or more. Scre
 
 Django 6's built-in tasks framework (`django.tasks`) is used for the task code. Django 6.1.3 ships only `ImmediateBackend` (runs inside the request) and `DummyBackend` (for tests), so a worker backend is still needed. Proposed: the **`django-tasks-db`** package's database backend (`django_tasks_db.DatabaseBackend`), which keeps the queue in the existing PostgreSQL and runs a `./manage.py db_worker` process. Checked on PyPI 2026-11-29: the `django-tasks` package is only a backport of `django.tasks` for older Django and, since 0.12.0, no longer contains the database backend, so it is not installed on Django 6.1. `django-tasks-db` 0.13.0 (released 2026-08-28) requires `django>=5.2` with no upper cap, but its classifiers list only Django 5.2 and 6.0, so 6.1 support was unproven until a test task ran on this project. **Verified 2026-11-29:** with `django-tasks-db==0.13.0` on Django 6.1.3 and PostgreSQL, all 21 migrations applied (app label `django_tasks_database`, table `django_tasks_database_dbtaskresult`), `db_worker` picked up a task about 0.1 s after it was enqueued and finished it as `SUCCESSFUL` with the right return value, and a task that raised `ValueError` finished as `FAILED` with the exception and traceback stored. No fallback is needed. Tasks must live in an importable module, because the worker imports them by path. Celery with Redis was rejected for now as an extra server to run. Because the task code uses Django's own API, the backend can be changed later in settings.
 
-The page checks for the result by polling. HTMX is the planned tool, so this is the step that brings HTMX in. A small plain-JavaScript poll is the alternative if HTMX is still deferred.
+**Built 2026-11-30 (step 3b).** Choices and rejected alternatives:
+- **A `screening_status` field on `Advert`** (screening, done, failed) plus a short `screening_error`, default `done` so existing adverts count as finished (migration 0012). It is separate from `Advert.status`, which is the application status. Deriving the state from other fields (for example, no `risk_level` means still screening) was rejected because a failed and a running task would look the same. Reading the state from the task backend's table was rejected because it ties adverts to that package's tables and is empty under the immediate backend. A separate `ScreeningRun` model now was rejected as premature; step 5 stores the screening result.
+- **One task, `screen_advert_task(advert_id)`,** takes an id, not an object, because arguments are stored as JSON and the worker is another process. It returns early if the advert is gone or no longer `screening`, so a deleted advert or a duplicate delivery does no harm. A `FetchError` is an expected failure: its user-facing message is stored. Any other exception stores a generic message and is re-raised, so the backend keeps the traceback and internal details never reach the page.
+- **Enqueue after commit** (`transaction.on_commit`), so a real worker cannot look for the advert before the row exists. Pasted text and links share one path through the task.
+- **`TASK_BACKEND` environment variable.** `immediate` (default) runs the task inside the request, so day-to-day development and the tests need no worker; `database` uses `django_tasks_db.DatabaseBackend` with `db_worker`. A forgotten worker would leave every advert on "Screening…", which looks like a bug in the page, so the worker-free mode is the default. An unknown value falls back to `immediate` because a typo only changes where tasks run (unlike a missing secret key, which fails loudly). Deployment must set `database`.
+- **A failed screening keeps the advert and offers a retry form.** The advert page shows the reason and a box to paste the text; submitting re-queues the same advert and the user keeps the title, company and link. Delete-only was rejected because the user would retype everything. Retry works only on a failed advert and the match override only on a finished one, so neither can overwrite a result or match unscreened text.
+- **Polling uses HTMX 2.0.11, vendored as `static/js/htmx.min.js`.** The poll endpoint returns the "Screening…" fragment while screening and sends `HX-Refresh: true` when finished, so the full page reloads in its final state. Swapping in the result as a fragment was rejected because the detail template would have to be split for no gain. A CDN tag was rejected (a third party on every page, breaks offline). `django-htmx` was rejected because its `request.htmx` helper is not needed. HTMX 4 is only the `next` tag on npm, so the 2.x line is used. Plain JavaScript was the alternative and would have worked; HTMX was chosen by the user as the planned tool.
+- `apply_match(advert)` moved from `views.py` to `matching.py` so `tasks.py` and `views.py` both import it, avoiding a circular import.
 
 ## Scam feedback (2026-11-28, Feature 9)
 

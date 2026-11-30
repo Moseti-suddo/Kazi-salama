@@ -315,3 +315,11 @@ class AdvertForm(forms.ModelForm):
         ):
             raise forms.ValidationError("Paste the advert text or give its link.")
         return cleaned
+
+
+class AdvertRetryForm(forms.Form):
+    text = forms.CharField(
+        label="Advert text",
+        widget=forms.Textarea(attrs={"rows": 10}),
+        help_text="Paste the full advert, then screen it again.",
+    )

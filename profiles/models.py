@@ -232,6 +232,10 @@ class Advert(models.Model):
         OFFER = "offer", "Offer received"
         REJECTED = "rejected", "Rejected"
         WITHDRAWN = "withdrawn", "Withdrawn"
+    class ScreeningStatus(models.TextChoices):
+        SCREENING = "screening", "Screening"
+        DONE = "done", "Done"
+        FAILED = "failed", "Failed"
 
     profile = models.ForeignKey(CareerProfile, on_delete=models.CASCADE, related_name="adverts")
     title = models.CharField(max_length=200)
@@ -245,6 +249,10 @@ class Advert(models.Model):
     missing = models.JSONField(default=list)
     match_score = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.SAVED)
+    screening_status = models.CharField(
+        max_length=20, choices=ScreeningStatus.choices, default=ScreeningStatus.DONE
+    )
+    screening_error = models.CharField(max_length=300, blank=True)
     deadline = models.DateField(blank=True, null=True)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -13,6 +13,7 @@ from .fetch import FetchError, fetch_advert_text
 
 from .models import (
     Achievement,
+    Advert,
     CareerProfile,
     Certification,
     Education,
@@ -23,7 +24,7 @@ from .models import (
 
 from .matching import match_skills
 from .scam import screen_advert
-
+from .tasks import screen_advert_task   
 
 class ScamScreeningTests(TestCase):
     def test_high_risk(self):
@@ -1863,33 +1864,221 @@ class AdvertUrlSubmitTests(TestCase):
     def post(self, **data):
         fields = {"title": "Junior Developer", "company": "", "source_url": "", "text": "", "deadline": ""}
         fields.update(data)
-        return self.client.post(self.url, fields, follow=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self.url, fields)
+        return response
 
-    @mock.patch("profiles.views.fetch_advert_text", return_value=LONG_TEXT)
+    def detail(self, advert):
+        return self.client.get(reverse("advert_detail", args=[advert.pk]))
+
+    @mock.patch("profiles.tasks.fetch_advert_text", return_value=LONG_TEXT)
     def test_link_only_fetches_and_saves_text(self, fetch_mock):
-        response = self.post(source_url="https://jobs.example.com/1")
+        self.post(source_url="https://jobs.example.com/1")
         fetch_mock.assert_called_once_with("https://jobs.example.com/1")
         advert = self.profile.adverts.get()
         self.assertEqual(advert.text, LONG_TEXT)
         self.assertEqual(advert.source_url, "https://jobs.example.com/1")
-        self.assertContains(response, "fetched from the link")
-        self.assertContains(response, "Screened text")
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.DONE)
+        self.assertContains(self.detail(advert), "Screened text")
 
-    @mock.patch("profiles.views.fetch_advert_text", side_effect=FetchError("The site could not be found."))
-    def test_failed_fetch_asks_for_pasted_text(self, fetch_mock):
-        response = self.post(source_url="https://jobs.example.com/1")
-        self.assertEqual(self.profile.adverts.count(), 0)
-        self.assertContains(response, "Please paste the advert text instead.")
+    @mock.patch("profiles.tasks.fetch_advert_text", side_effect=FetchError("The site could not be found."))
+    def test_failed_fetch_shows_error_and_retry_form(self, fetch_mock):
+        self.post(source_url="https://jobs.example.com/1")
+        advert = self.profile.adverts.get()
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.FAILED)
+        response = self.detail(advert)
+        self.assertContains(response, "The site could not be found.")
+        self.assertContains(response, reverse("advert_retry", args=[advert.pk]))
 
-    @mock.patch("profiles.views.fetch_advert_text")
+    @mock.patch("profiles.tasks.fetch_advert_text")
     def test_pasted_text_wins_and_link_is_not_fetched(self, fetch_mock):
         self.post(source_url="https://jobs.example.com/1", text="Pasted advert for a Python role.")
         fetch_mock.assert_not_called()
         self.assertEqual(self.profile.adverts.get().text, "Pasted advert for a Python role.")
 
-    @mock.patch("profiles.views.fetch_advert_text")
+    @mock.patch("profiles.tasks.fetch_advert_text")
     def test_needs_text_or_link(self, fetch_mock):
         response = self.post()
         fetch_mock.assert_not_called()
         self.assertEqual(self.profile.adverts.count(), 0)
         self.assertContains(response, "Paste the advert text or give its link.")
+
+class ScreeningTaskTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("amina", "amina@example.com", PASSWORD)
+        self.profile = CareerProfile.objects.create(user=self.user, full_name="Amina Otieno")
+
+    def make_advert(self, **overrides):
+        fields = {
+            "profile": self.profile,
+            "title": "Junior Developer",
+            "text": "We need a Python developer who knows Django.",
+            "screening_status": Advert.ScreeningStatus.SCREENING,
+        }
+        fields.update(overrides)
+        return Advert.objects.create(**fields)
+
+    def test_pasted_text_is_screened_and_matched(self):
+        advert = self.make_advert()
+        screen_advert_task.call(advert.pk)
+        advert.refresh_from_db()
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.DONE)
+        self.assertEqual(advert.risk_level, "Low")
+        self.assertEqual(advert.missing, ["django", "python"])
+        self.assertEqual(advert.match_score, 0)
+
+    @mock.patch("profiles.tasks.fetch_advert_text", return_value=LONG_TEXT)
+    def test_link_only_fetches_text(self, fetch_mock):
+        advert = self.make_advert(text="", source_url="https://jobs.example.com/1")
+        screen_advert_task.call(advert.pk)
+        fetch_mock.assert_called_once_with("https://jobs.example.com/1")
+        advert.refresh_from_db()
+        self.assertEqual(advert.text, LONG_TEXT)
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.DONE)
+
+    @mock.patch("profiles.tasks.fetch_advert_text", side_effect=FetchError("The site could not be found."))
+    def test_fetch_error_marks_failed_with_message(self, fetch_mock):
+        advert = self.make_advert(text="", source_url="https://jobs.example.com/1")
+        screen_advert_task.call(advert.pk)
+        advert.refresh_from_db()
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.FAILED)
+        self.assertEqual(advert.screening_error, "The site could not be found.")
+        self.assertEqual(advert.text, "")
+
+    @mock.patch("profiles.tasks.screen_advert", side_effect=RuntimeError("secret internal detail"))
+    def test_unexpected_error_is_hidden_and_reraised(self, screen_mock):
+        advert = self.make_advert()
+        with self.assertRaises(RuntimeError):
+            screen_advert_task.call(advert.pk)
+        advert.refresh_from_db()
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.FAILED)
+        self.assertNotIn("secret", advert.screening_error)
+        self.assertIn("failed unexpectedly", advert.screening_error)
+
+    def test_finished_advert_is_not_screened_again(self):
+        advert = self.make_advert(screening_status=Advert.ScreeningStatus.DONE, risk_level="Medium")
+        screen_advert_task.call(advert.pk)
+        advert.refresh_from_db()
+        self.assertEqual(advert.risk_level, "Medium")
+
+    def test_deleted_advert_is_ignored(self):
+        advert = self.make_advert()
+        pk = advert.pk
+        advert.delete()
+        screen_advert_task.call(pk)
+
+    def test_high_risk_skips_matching(self):
+        advert = self.make_advert(
+            text=(
+                "URGENT! Guaranteed job in Dubai, no interview. Pay a KES 5,000 "
+                "registration fee and send your ID copy to jobs@gmail.com or WhatsApp us only. Python."
+            )
+        )
+        screen_advert_task.call(advert.pk)
+        advert.refresh_from_db()
+        self.assertEqual(advert.risk_level, "High")
+        self.assertIsNone(advert.match_score)
+
+    def test_override_button_runs_matching(self):
+        self.client.force_login(self.user)
+        advert = self.make_advert(
+            screening_status=Advert.ScreeningStatus.DONE, risk_level="High", text="Python and Django needed."
+        )
+        response = self.client.post(reverse("advert_override", args=[advert.pk]))
+        self.assertEqual(response.status_code, 302)
+        advert.refresh_from_db()
+        self.assertEqual(advert.missing, ["django", "python"])
+        self.assertEqual(advert.match_score, 0)
+
+class AdvertScreeningPageTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("amina", "amina@example.com", PASSWORD)
+        self.client.force_login(self.user)
+        self.profile = CareerProfile.objects.create(user=self.user, full_name="Amina Otieno")
+
+    def make_advert(self, **overrides):
+        fields = {
+            "profile": self.profile,
+            "title": "Junior Developer",
+            "text": "We need a Python developer who knows Django.",
+            "screening_status": Advert.ScreeningStatus.SCREENING,
+        }
+        fields.update(overrides)
+        return Advert.objects.create(**fields)
+
+    def test_submit_queues_task_and_shows_screening(self):
+        with self.captureOnCommitCallbacks() as callbacks:
+            response = self.client.post(
+                reverse("advert_list"),
+                {"title": "Dev", "company": "", "source_url": "", "text": "Python role.", "deadline": ""},
+            )
+        advert = self.profile.adverts.get()
+        self.assertRedirects(response, reverse("advert_detail", args=[advert.pk]))
+        self.assertEqual(len(callbacks), 1)
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.SCREENING)
+        page = self.client.get(reverse("advert_detail", args=[advert.pk]))
+        self.assertContains(page, "Screening…")
+        self.assertContains(page, reverse("advert_screening", args=[advert.pk]))
+        self.assertNotContains(page, "Match score")
+
+    def test_poll_while_screening_keeps_polling(self):
+        advert = self.make_advert()
+        response = self.client.get(reverse("advert_screening", args=[advert.pk]))
+        self.assertContains(response, 'hx-trigger="every 2s"')
+        self.assertFalse(response.has_header("HX-Refresh"))
+
+    def test_poll_after_done_asks_for_refresh(self):
+        advert = self.make_advert(screening_status=Advert.ScreeningStatus.DONE, risk_level="Low")
+        response = self.client.get(reverse("advert_screening", args=[advert.pk]))
+        self.assertEqual(response["HX-Refresh"], "true")
+        self.assertNotContains(response, "hx-trigger")
+
+    def test_poll_other_users_advert_is_404(self):
+        other = User.objects.create_user("baraka", "baraka@example.com", PASSWORD)
+        other_profile = CareerProfile.objects.create(user=other, full_name="Baraka")
+        advert = self.make_advert(profile=other_profile)
+        response = self.client.get(reverse("advert_screening", args=[advert.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_retry_screens_pasted_text(self):
+        advert = self.make_advert(
+            text="", source_url="https://jobs.example.com/1",
+            screening_status=Advert.ScreeningStatus.FAILED, screening_error="Blocked.",
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse("advert_retry", args=[advert.pk]), {"text": "Pasted Python advert."}
+            )
+        self.assertRedirects(response, reverse("advert_detail", args=[advert.pk]))
+        advert.refresh_from_db()
+        self.assertEqual(advert.text, "Pasted Python advert.")
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.DONE)
+        self.assertEqual(advert.screening_error, "")
+        self.assertEqual(advert.source_url, "https://jobs.example.com/1")
+
+    def test_retry_with_empty_text_shows_error(self):
+        advert = self.make_advert(text="", screening_status=Advert.ScreeningStatus.FAILED)
+        response = self.client.post(reverse("advert_retry", args=[advert.pk]), {"text": "   "})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "This field is required.")
+        advert.refresh_from_db()
+        self.assertEqual(advert.screening_status, Advert.ScreeningStatus.FAILED)
+
+    def test_retry_ignored_unless_failed(self):
+        advert = self.make_advert(screening_status=Advert.ScreeningStatus.DONE, risk_level="Low")
+        self.client.post(reverse("advert_retry", args=[advert.pk]), {"text": "Something else."})
+        advert.refresh_from_db()
+        self.assertEqual(advert.text, "We need a Python developer who knows Django.")
+
+    def test_override_refused_while_screening(self):
+        advert = self.make_advert()
+        self.client.post(reverse("advert_override", args=[advert.pk]))
+        advert.refresh_from_db()
+        self.assertIsNone(advert.match_score)
+
+    def test_list_shows_screening_and_failed_badges(self):
+        self.make_advert(title="Queued")
+        self.make_advert(title="Broken", screening_status=Advert.ScreeningStatus.FAILED)
+        response = self.client.get(reverse("advert_list"))
+        self.assertContains(response, "Screening…")
+        self.assertContains(response, "Screening failed")

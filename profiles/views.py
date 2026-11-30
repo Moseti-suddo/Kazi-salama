@@ -17,8 +17,9 @@ from .forms import (
     ExperienceForm,
     ProjectForm,
     SkillForm,
+    AdvertRetryForm,
 )
-from .matching import match_skills, _found
+from .matching import match_skills, _found, apply_match
 from .models import (
     Achievement,
     Advert,
@@ -29,8 +30,9 @@ from .models import (
     Project,
     Skill,
 )
-from .scam import screen_advert
-from .fetch import FetchError, fetch_advert_text
+
+from django.http import HttpResponse
+from .tasks import screen_advert_task
 
 
 def get_profile(user):
@@ -588,12 +590,18 @@ def achievement_delete(request, pk):
     return redirect("achievement_list")
 
 
-def _run_match(advert):
-    names = advert.profile.skills.filter(is_confirmed=True).values_list("name", flat=True)
-    result = match_skills(advert.text, names)
-    advert.matched = result["matched"]
-    advert.missing = result["missing"]
-    advert.match_score = result["score"]
+def _start_screening(advert):
+    advert.screening_status = Advert.ScreeningStatus.SCREENING
+    advert.screening_error = ""
+    advert.save()
+    advert_id = advert.pk
+    transaction.on_commit(lambda: screen_advert_task.enqueue(advert_id))
+
+
+def _detail_context(advert, retry_form=None):
+    if retry_form is None and advert.screening_status == Advert.ScreeningStatus.FAILED:
+        retry_form = AdvertRetryForm(initial={"text": advert.text})
+    return {"advert": advert, "statuses": Advert.Status.choices, "retry_form": retry_form}
 
 
 @login_required
@@ -604,27 +612,8 @@ def advert_list(request):
         if form.is_valid():
             advert = form.save(commit=False)
             advert.profile = profile
-            fetched = False
-            if not advert.text:
-                try:
-                    advert.text = fetch_advert_text(advert.source_url)
-                    fetched = True
-                except FetchError as exc:
-                    form.add_error("text", f"{exc} Please paste the advert text instead.")
-            if not form.errors:
-                risk = screen_advert(advert.text)
-                advert.risk_level = risk["level"]
-                advert.risk_score = risk["score"]
-                advert.indicators = risk["indicators"]
-                if risk["level"] != "High":
-                    _run_match(advert)
-                advert.save()
-                if fetched:
-                    messages.info(
-                        request,
-                        "The advert text was fetched from the link. Check it under Screened text.",
-                    )
-                return redirect("advert_detail", pk=advert.pk)
+            _start_screening(advert)
+            return redirect("advert_detail", pk=advert.pk)
     else:
         form = AdvertForm()
     return render(
@@ -633,24 +622,46 @@ def advert_list(request):
         {"adverts": Advert.objects.filter(profile=profile), "form": form},
     )
 
+
 @login_required
 def advert_detail(request, pk):
     advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
-    return render(
-        request,
-        "profiles/advert_detail.html",
-        {"advert": advert, "statuses": Advert.Status.choices},
-    )
+    return render(request, "profiles/advert_detail.html", _detail_context(advert))
+
+
+@login_required
+def advert_screening(request, pk):
+    advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
+    if advert.screening_status == Advert.ScreeningStatus.SCREENING:
+        return render(request, "profiles/_screening.html", {"advert": advert})
+    response = render(request, "profiles/_screening.html", {"advert": advert, "finished": True})
+    response["HX-Refresh"] = "true"
+    return response
+
+
+@login_required
+@require_POST
+def advert_retry(request, pk):
+    advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
+    if advert.screening_status != Advert.ScreeningStatus.FAILED:
+        return redirect("advert_detail", pk=pk)
+    form = AdvertRetryForm(request.POST)
+    if not form.is_valid():
+        return render(request, "profiles/advert_detail.html", _detail_context(advert, form))
+    advert.text = form.cleaned_data["text"]
+    _start_screening(advert)
+    return redirect("advert_detail", pk=pk)
 
 
 @login_required
 @require_POST
 def advert_override(request, pk):
     advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
-    _run_match(advert)
+    if advert.screening_status != Advert.ScreeningStatus.DONE:
+        return redirect("advert_detail", pk=pk)
+    apply_match(advert)
     advert.save()
     return redirect("advert_detail", pk=pk)
-
 
 @login_required
 @require_POST

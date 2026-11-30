@@ -123,6 +123,7 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+STATICFILES_DIRS = [BASE_DIR / "static"]
 
 
 # Primary key type for models that don't declare their own id field.
@@ -142,12 +143,14 @@ MAILERS = {
     },
 }
 
-TASKS = {
-    "default": {
-        "BACKEND": "django_tasks_db.DatabaseBackend",
-        "QUEUES": ["default"],
-    }
-}
+# TASK_BACKEND=immediate (default): tasks run inside the request, no worker needed.
+# TASK_BACKEND=database: tasks go to the PostgreSQL queue; run `python manage.py db_worker`.
+if os.environ.get("TASK_BACKEND", "immediate") == "database":
+    _task_backend = "django_tasks_db.DatabaseBackend"
+else:
+    _task_backend = "django.tasks.backends.immediate.ImmediateBackend"
+
+TASKS = {"default": {"BACKEND": _task_backend, "QUEUES": ["default"]}}
 
 LOGIN_REDIRECT_URL = "profile_edit"
 LOGOUT_REDIRECT_URL = "login"
