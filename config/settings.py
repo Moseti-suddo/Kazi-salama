@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 import os 
+import sys
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -154,3 +155,15 @@ TASKS = {"default": {"BACKEND": _task_backend, "QUEUES": ["default"]}}
 
 LOGIN_REDIRECT_URL = "profile_edit"
 LOGOUT_REDIRECT_URL = "login"
+
+# Advert screening (external checks and LLM signals).
+# Under `manage.py test` all outside calls are switched off so tests never touch the network;
+# tests that need them use override_settings and patches.
+RUNNING_TESTS = len(sys.argv) > 1 and sys.argv[1] == "test"
+SCREENING_CHECKS_ENABLED = not RUNNING_TESTS
+# Comma-separated provider names tried in order. Known names: bedrock.
+SCREENING_PROVIDERS = [] if RUNNING_TESTS else [
+    name.strip() for name in os.environ.get("SCREENING_PROVIDERS", "bedrock").split(",") if name.strip()
+]
+BEDROCK_MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "")
+AWS_REGION = os.environ.get("AWS_REGION", "")

@@ -32,6 +32,28 @@
 {% endif %}
 <p class="muted">This is a warning indicator, not proof of fraud.</p>
 
+{% with screening=advert.latest_screening %}
+{% if screening %}
+<details>
+    <summary>Checks and AI-extracted signals</summary>
+    <h3>Checks</h3>
+    <ul>
+        {% for c in screening.check_rows %}<li><strong>{{ c.status }}</strong>: {{ c.detail }}</li>{% empty %}<li>No external checks were run.</li>{% endfor %}
+    </ul>
+    <p class="muted">"Unknown" means a check could not be completed. It does not mean the advert is safe.</p>
+    <h3>Signals found by the AI</h3>
+    {% if screening.llm_ok %}
+    <ul>
+        {% for s in screening.present_signals %}<li><strong>{{ s.label }}</strong>: &ldquo;{{ s.quote }}&rdquo;</li>{% empty %}<li>No warning signals found in the advert text.</li>{% endfor %}
+    </ul>
+    <p class="muted">Each quote was checked against the advert text. Model: {{ screening.model_id }}.</p>
+    {% else %}
+    <p>AI screening was not available for this advert, so only the rule-based result above is shown.</p>
+    {% endif %}
+</details>
+{% endif %}
+{% endwith %}
+
 <details>
     <summary>Screened text{% if advert.source_url %} (from <a href="{{ advert.source_url }}" target="_blank" rel="noopener noreferrer">the advert link</a>){% endif %}</summary>
     <p style="white-space: pre-line;">{{ advert.text }}</p>

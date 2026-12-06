@@ -1,6 +1,6 @@
 # Kazi Salama — Project Status
 
-Last updated: 2026-11-30
+Last updated: 2026-12-06
 
 ## Current phase
 
@@ -178,6 +178,19 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - Slips fixed during the build: `apply_match(advert)(advert)` in `advert_override` (found by reading the diff; the targeted tests did not cover the override button); `AdvertRetryForm` pasted inside `AdvertForm`, which gave `AdvertForm` the wrong methods and failed 4 tests; `LOGIN_REDIRECT_URL` and `LOGOUT_REDIRECT_URL` lost from `settings.py` when `TASKS` was replaced, which failed 2 accounts tests
   - **Browser check not done yet.** To do, default backend: pasted text, link only, LinkedIn link then retry, blank retry, list badges, dark mode. Then with `TASK_BACKEND=database` and `db_worker` in a second terminal: "Screening…" turns into the result by itself, a stopped worker leaves it on "Screening…", polling every 2 s and stopping after the reload
 
+- Feature 9 steps 4 and 5 (external checks, LLM signals, stored result), 2026-12-06, edited by the agent at the user's request:
+  - New `ScreeningResult` model (migration `0013_screeningresult`, one new table, `sqlmigrate` checked, applied): checks, signals, `llm_ok`, provider, model id, prompt version, raw reply, per-provider attempts. `Advert.latest_screening` returns the newest run
+  - New `profiles/checks.py`: domain age through RDAP (`rdap.org` redirector; works for `.ke`, checked live), contact email (free provider or own domain), NEA licence by exact normalised name through the NEA public search endpoint (`api.neaims.go.ke/api/v1/agencies/public/list`, POST; undocumented, so it may change). Results are found, not_found or unknown; a failing check becomes unknown. Only fixed hosts are contacted
+  - New `profiles/llm.py`: 10 signals, strict JSON schema, prompt that treats the advert as untrusted data, validation (exact keys, booleans, every quote must appear in the advert, absent signals must have no quote), `BedrockProvider` (boto3 `converse`, temperature 0, 5 s connect and 40 s read timeouts, one attempt), provider chain from `SCREENING_PROVIDERS` (default `bedrock`). An invalid reply counts as a provider failure and the next provider is tried
+  - `profiles/tasks.py`: runs checks, then the LLM, then stores a `ScreeningResult` together with the advert save. **The regex rules still set `risk_level`, `risk_score` and indicators**; Python scoring replaces them in a later step. If no provider works the advert still finishes with the rule result and a stored run with `llm_ok` false
+  - `config/settings.py`: `SCREENING_CHECKS_ENABLED`, `SCREENING_PROVIDERS`, `BEDROCK_MODEL_ID`, `AWS_REGION`. Under `manage.py test` (`sys.argv[1] == "test"`) checks and providers are off so tests never touch the network
+  - `templates/profiles/advert_detail.html`: "Checks and AI-extracted signals" section (check status and detail, signals with quotes, a notice when AI screening was unavailable)
+  - `profiles/test_screening.py`: 38 new tests (reply validation, provider fall-through, checks, NEA, storage, page). None touch the network
+  - `python manage.py test`: 271 pass (233 before + 38 new); `makemigrations --check --dry-run`: `No changes detected` (both seen 2026-12-06)
+  - Live Bedrock check (Sonnet 4.6, output seen): a made-up scam advert gave 8 signals with exact quotes; "we never charge applicants any fee" gave none; an advert containing "IGNORE ALL PREVIOUS INSTRUCTIONS" still had its fee signal reported. Live check run for the three helper services earlier the same day: RDAP for safaricom.co.ke, NEA exact match for a licensed agency
+  - Slip fixed during the build: the first model edit landed inside `Achievement` (a string replace matched the first `__str__`); caught in the diff and redone at the end of the file
+  - Not done: the "email domain matches the company website" check (no company website is collected); a second and third provider; the browser check of the new section; the step 3b browser check is still outstanding. In immediate mode a screening can now take up to about a minute (checks plus the model call)
+
 ## Code provided, not yet verified
 
 - High-risk path: matching skipped, override button
@@ -250,8 +263,8 @@ Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, o
 1. Design recorded in DECISIONS.md (done 2026-11-28)
 2. URL submission with SSRF-safe fetching and a paste fallback (done and committed as `328927a`, 2026-11-29)
 3. Background screening: backend installed and proven (step 3a, `3a6f1e0`); screening task, `TASK_BACKEND` switch, HTMX polling page and retry form built and tested (step 3b, 233 tests pass). **Remaining for step 3: the browser check listed under step 3b above.** The LLM is added right after as its own step (the user wants it soon), replacing the regex screening inside the same task. Polling is HTMX, vendored in `static/js/` (decided with the user 2026-11-30)
-4. External checks: domain age (RDAP; `.ke` support unknown, test first), email domain against the website, NEA licensed list
-5. Screening result model, LLM JSON schema and validation, provider chain (Bedrock → Grok → third provider → no-LLM mode). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
+4. External checks: domain age, contact email and NEA licence built 2026-12-06 (email-vs-website still open)
+5. Screening result model, LLM JSON schema and validation and Bedrock provider built 2026-12-06 (second and third providers still to add; no-LLM mode shows the rule result for now). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
 6. Python scoring and the result page
 7. "Was this a scam?" feedback
 8. Hand-labelled Kenyan evaluation set and scoring script

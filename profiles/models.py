@@ -263,3 +263,42 @@ class Advert(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def latest_screening(self):
+        return self.screenings.first()
+
+
+class ScreeningResult(models.Model):
+    """One screening run of an advert: external checks, LLM signals and what produced them."""
+
+    advert = models.ForeignKey(Advert, on_delete=models.CASCADE, related_name="screenings")
+    checks = models.JSONField(default=list)
+    signals = models.JSONField(default=dict)
+    llm_ok = models.BooleanField(default=False)
+    provider = models.CharField(max_length=40, blank=True)
+    model_id = models.CharField(max_length=120, blank=True)
+    prompt_version = models.CharField(max_length=20, blank=True)
+    raw_reply = models.TextField(blank=True)
+    attempts = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"Screening of advert {self.advert_id} at {self.created_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def check_rows(self):
+        return [
+            {"status": c.get("status", "unknown").replace("_", " ").capitalize(), "detail": c.get("detail", "")}
+            for c in self.checks
+        ]
+
+    @property
+    def present_signals(self):
+        return [
+            {"label": key.replace("_", " ").capitalize(), "quote": item.get("quote", "")}
+            for key, item in self.signals.items() if item.get("present")
+        ]
