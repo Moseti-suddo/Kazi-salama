@@ -314,7 +314,7 @@ Profiles app files:
 - `profiles/matching.py` (skill matching)
 - `profiles/fetch.py` (SSRF-guarded fetching of an advert page and text extraction)
 - `profiles/tasks.py` (`screen_advert_task`: fetch if needed, run checks, ask the model for signals, score, match, store the result)
-- `profiles/checks.py` (RDAP domain age, contact email, NEA licence, email versus website), `profiles/llm.py` (prompt, strict JSON validation, Bedrock provider chain), `profiles/scoring.py` (weights, Low/Medium/High), `profiles/management/commands/evaluate_screening.py`, `evaluation/` (synthetic seed adverts)
+- `profiles/checks.py` (RDAP domain age, contact email, NEA licence, email versus website), `profiles/llm.py` (prompt, strict JSON validation, Bedrock provider chain), `profiles/scoring.py` (weights, Low/Medium/High), `profiles/skill_extraction.py` (AI-read advert skills), `profiles/matching.py` (matched, partial, missing, evidence), `profiles/management/commands/evaluate_screening.py`, `evaluation/` (synthetic seed adverts)
 - `profiles/tests.py` (223 tests when written; 307 across the project on 2026-12-06: 5 scam/matching, 17 profile page, 20 education page, 23 experience page, 25 project page, 24 skill page, 17 certification page, 15 achievement page, 12 resume page, 5 certification expiry, 21 wizard and review, 18 fetch guard, 4 advert URL submit, 8 screening task, 9 advert screening page; 233 with the 10 accounts tests)
 - `profiles/migrations/0001` to `0011` (0008, 0009 and 0010 change Education, Experience and Project ordering only and run no SQL; 0011 adds the three skill-evidence join tables and sets Certification and Achievement ordering)
 

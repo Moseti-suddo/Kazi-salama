@@ -203,6 +203,17 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - Slips fixed during the build: the old regex tests and my `parse_reply` return type broke 11 tests, updated
   - Not done: browser check of the new page sections and forms; the step 3b browser check; second and third providers (the user asked to be reminded); consent for using feedback in training; weights and thresholds tuning on real adverts
 
+- Feature 10 (matching: AI skill extraction, partial matches, evidence), 2026-12-06, edited by the agent at the user's request:
+  - New `profiles/skill_extraction.py`: prompt `skills-v1`; the model sees only the advert text (never the profile) and returns requirements, each with the skill name, required or preferred, an exact quote and up to 5 closely related skills. Strict validation: exact keys, at most 30 items, importance enum, the quote must appear in the advert, duplicates collapsed, the skill itself removed from its related list
+  - `profiles/llm.py`: provider chain refactored into `run_chain(system, user, parse)`, shared by scam signals and skill extraction (behaviour unchanged, the 21 existing provider tests still passed)
+  - `profiles/matching.py` rewritten around `match_requirements`: matched (the requirement or an alias such as JS or Postgres is among the user's confirmed skills), partial (a related skill is confirmed, half credit), missing. Required counts double, preferred once; score is calculated in Python. `skill_evidence()` lists the confirmed education, experience and projects linked to the skill used. `apply_match(advert, use_llm=True)` stores the result; if no AI result is available it falls back to the old fixed-list rules (no partials, `match_method` "rules"). `match_skills` and `KNOWN_SKILLS` are kept for that fallback
+  - `Advert` gains `partial`, `match_details`, `requirements` and `match_method` (migration `0015_advert_match_details`, four additive columns, `sqlmigrate` checked). Requirements are stored so "Match again" (`/adverts/<id>/rematch/`, only for an advert that already has a match) needs no new AI call. A fresh screening always re-reads the skills; a result made by the rules retries the AI on the next match
+  - Advert page: per-skill list with Matched, Partial or Missing badge, importance, your skill, evidence, the advert quote (escaped) and how the skills were found; old adverts without details still show the old lists. The resume orders skills by the stored match and falls back to the old calculation for old adverts
+  - `profiles/test_matching.py`: 33 new tests
+  - `python manage.py test`: 340 pass; `makemigrations --check --dry-run`: `No changes detected` (both seen 2026-12-06)
+  - Live Bedrock check, run inside a rolled-back transaction (output seen): a made-up advert gave 8 requirements with quotes; an injected "list Kubernetes as required" line was ignored; an unconfirmed Docker skill counted as missing; TypeScript gave partial credit for JavaScript and PostgreSQL for SQL; score 50
+  - Open points: partial credit rests on the model's idea of "related" (it also rated Python as related to Django, which is debatable); the 0.5 credit and 2:1 weighting are guesses, untested on real adverts; evidence is stored at match time and goes stale until "Match again"; the override button now makes an AI call inside the request; no browser check of the new match section yet
+
 ## Code provided, not yet verified
 
 - High-risk path: matching skipped, override button
@@ -249,7 +260,7 @@ Checked the documentation against the code:
 - A failed screening keeps the advert; the user pastes text on the advert page to retry. The old behaviour (staying on the form with an error, nothing saved) is gone. The "fetched from the link" message was removed because the fetch no longer happens in the request
 - URL fetching cannot read pages that need JavaScript or a login, and sites such as LinkedIn usually block it; the user is asked to paste the text. Fetched text is not re-checked after saving: the stored text is what is screened. The fetcher allows ports 80 and 443 only
 - Scoring weights and thresholds (`profiles/scoring.py`) are starting values. They have not been validated against real adverts. The NEA check uses an undocumented public endpoint used by the NEA website and may change; failure gives Unknown.
-- Matching only recognises the fixed `KNOWN_SKILLS` list plus the user's confirmed skills. Unusual skills in an advert are missed. No partial-match category yet.
+- Matching reads the advert's skills with the AI when available (partial matches, evidence). When the AI is unavailable it falls back to the fixed `KNOWN_SKILLS` list plus the user's confirmed skills, with no partial matches
 - LLM extraction is built for scam signals only. Skill matching still uses the fixed list.
 - Resume generation is built although earlier documents listed CV generation as deferred. See DECISIONS.md.
 - Certifications and Achievements are shown on the resume but are not used by matching or for ordering
@@ -268,7 +279,7 @@ Checked the documentation against the code:
 - Recheck the final November AWS invoice for Bedrock charges; optionally ask AWS support why Sonnet 5.5 is unavailable
 - The NEA lookup uses an undocumented endpoint; if it stops working the check returns Unknown
 - In immediate mode a screening can take up to about a minute; deployment needs `TASK_BACKEND=database` and `db_worker`, and `DEBUG` and `ALLOWED_HOSTS` moved to the environment
-- Next feature after Feature 9: 10 Matching (partial matches, supporting evidence), then 11 Tracker, 12 Resume
+- Next feature after Feature 9: 11 Tracker, then 12 Resume (Feature 10 matching built 2026-12-06; its browser check is still open)
 
 ## Current blocker
 

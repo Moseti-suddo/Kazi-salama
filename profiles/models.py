@@ -248,6 +248,10 @@ class Advert(models.Model):
     indicators = models.JSONField(default=list)
     matched = models.JSONField(default=list)
     missing = models.JSONField(default=list)
+    partial = models.JSONField(default=list)
+    match_details = models.JSONField(default=list)
+    requirements = models.JSONField(default=list)
+    match_method = models.CharField(max_length=120, blank=True)
     match_score = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.SAVED)
     screening_status = models.CharField(
@@ -269,6 +273,11 @@ class Advert(models.Model):
     @property
     def latest_screening(self):
         return self.screenings.first()
+
+    @property
+    def match_keywords(self):
+        """Lower-case names of the user's confirmed skills that matched or partly matched."""
+        return sorted({d["via"].lower() for d in self.match_details if d.get("via")})
 
 
 class ScreeningResult(models.Model):

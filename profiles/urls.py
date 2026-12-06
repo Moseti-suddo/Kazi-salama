@@ -40,6 +40,7 @@ from .views import (
     advert_screening,
     advert_retry,
     advert_rescreen,
+    advert_rematch,
     advert_feedback,
     advert_feedback_dismiss,
 )
@@ -59,6 +60,7 @@ urlpatterns = [
     path("adverts/<int:pk>/screening/", advert_screening, name="advert_screening"),
     path("adverts/<int:pk>/retry/", advert_retry, name="advert_retry"),
     path("adverts/<int:pk>/rescreen/", advert_rescreen, name="advert_rescreen"),
+    path("adverts/<int:pk>/rematch/", advert_rematch, name="advert_rematch"),
     path("adverts/<int:pk>/feedback/", advert_feedback, name="advert_feedback"),
     path("adverts/<int:pk>/feedback/dismiss/", advert_feedback_dismiss, name="advert_feedback_dismiss"),
     path("adverts/<int:pk>/override/", advert_override, name="advert_override"),

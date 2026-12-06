@@ -40,6 +40,8 @@ def screen_advert_task(advert_id):
         advert.risk_score = risk["score"]
         advert.indicators = risk["indicators"]
         if risk["level"] in ("Low", "Medium"):
+            # A fresh screening always re-reads the advert's skills.
+            advert.requirements, advert.match_method = [], ""
             apply_match(advert)
         advert.screening_status = Advert.ScreeningStatus.DONE
         advert.screening_error = ""

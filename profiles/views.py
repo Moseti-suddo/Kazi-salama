@@ -681,6 +681,19 @@ def advert_rescreen(request, pk):
 
 @login_required
 @require_POST
+def advert_rematch(request, pk):
+    advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
+    # Only for an advert that already has a match; the stored requirements are reused, so
+    # this needs no new AI call. Matching a High-risk advert still goes through the override.
+    if advert.screening_status == Advert.ScreeningStatus.DONE and advert.match_score is not None:
+        apply_match(advert)
+        advert.save()
+        messages.success(request, "Matched again using your current confirmed skills.")
+    return redirect("advert_detail", pk=pk)
+
+
+@login_required
+@require_POST
 def advert_feedback(request, pk):
     advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
     if advert.screening_status != Advert.ScreeningStatus.DONE:
@@ -755,8 +768,9 @@ def advert_resume(request, pk):
         return redirect("profile_edit")
 
     confirmed_skills = list(profile.skills.filter(is_confirmed=True))
-    result = match_skills(advert.text, [s.name for s in confirmed_skills])
-    keywords = result["matched"]
+    # Skills the stored match used. Adverts matched before partial matching existed have no
+    # stored details, so they fall back to the rule-based calculation.
+    keywords = advert.match_keywords or match_skills(advert.text, [s.name for s in confirmed_skills])["matched"]
 
     skills = sorted(confirmed_skills, key=lambda s: (s.name.lower() not in keywords, s.name.lower()))
     experience = sorted(

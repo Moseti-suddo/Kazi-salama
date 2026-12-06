@@ -152,33 +152,43 @@ def get_providers():
     return providers
 
 
-def extract_signals(advert_text, checks):
-    """Try each provider in turn. Returns a dict, never raises.
+def run_chain(system, user, parse):
+    """Try each provider in turn, using `parse(raw)` to validate the reply. Never raises.
 
-    ok False means no provider produced a valid reply (or none is configured).
+    Returns {"ok", "parsed", "provider", "model_id", "raw", "attempts"}. ok is False when no
+    provider produced a valid reply (or none is configured).
     """
-    result = {"ok": False, "signals": {}, "employer_website": "", "provider": "", "model_id": "", "raw": "",
-              "prompt_version": PROMPT_VERSION, "attempts": []}
+    result = {"ok": False, "parsed": None, "provider": "", "model_id": "", "raw": "", "attempts": []}
     providers = get_providers()
     if not providers:
         result["attempts"].append({"provider": "", "error": "No provider is configured."})
         return result
-    user = build_user_message(advert_text, checks)
     for provider in providers:
         attempt = {"provider": provider.name, "model_id": provider.model_id}
         try:
-            raw = provider.complete(SYSTEM_PROMPT, user)
+            raw = provider.complete(system, user)
             attempt["raw"] = raw
-            parsed = parse_reply(raw, advert_text)
+            parsed = parse(raw)
         except ProviderError as exc:
             attempt["error"] = f"Provider error: {exc}"
         except InvalidReply as exc:
             attempt["error"] = f"Invalid reply: {exc}"
         else:
-            result.update(ok=True, signals=parsed["signals"], employer_website=parsed["employer_website"],
-                          provider=provider.name,
-                          model_id=provider.model_id, raw=raw)
+            result.update(ok=True, parsed=parsed, provider=provider.name, model_id=provider.model_id, raw=raw)
             result["attempts"].append(attempt)
             return result
         result["attempts"].append(attempt)
     return result
+
+
+def extract_signals(advert_text, checks):
+    """Scam signals for an advert. Returns a dict, never raises."""
+    chain = run_chain(
+        SYSTEM_PROMPT, build_user_message(advert_text, checks), lambda raw: parse_reply(raw, advert_text)
+    )
+    parsed = chain["parsed"] or {"signals": {}, "employer_website": ""}
+    return {
+        "ok": chain["ok"], "signals": parsed["signals"], "employer_website": parsed["employer_website"],
+        "provider": chain["provider"], "model_id": chain["model_id"], "raw": chain["raw"],
+        "prompt_version": PROMPT_VERSION, "attempts": chain["attempts"],
+    }

@@ -79,11 +79,33 @@
         <button type="submit" class="btn-small">I understand the risk, match anyway</button></form>
 {% else %}
     <div class="card"><div class="muted">Match score</div><div class="big">{{ advert.match_score }}%</div>
-        <span class="muted">matched ÷ skills the advert mentions (confirmed skills only)</span></div>
+        {% if advert.match_details %}
+        <span class="muted">Required skills count double. A partial match counts half. Your confirmed skills only.</span>
+        {% else %}
+        <span class="muted">matched ÷ skills the advert mentions (confirmed skills only)</span>
+        {% endif %}</div>
+    {% if advert.match_details %}
+    <ul>
+        {% for d in advert.match_details %}
+        <li><span class="badge {% if d.status == 'matched' %}ok{% elif d.status == 'partial' %}{% else %}warn{% endif %}">{{ d.status|capfirst }}</span>
+            <strong>{{ d.skill }}</strong> <span class="muted">({{ d.importance }})</span>
+            {% if d.status == "matched" %}<br><span class="muted">Your skill: {{ d.via }}</span>
+            {% elif d.status == "partial" %}<br><span class="muted">You have {{ d.via }}, which is related. Partial credit only.</span>{% endif %}
+            {% for e in d.evidence %}<br><span class="muted">&middot; {{ e }}</span>{% endfor %}
+            {% if d.quote %}<br><span class="muted">Advert says: &ldquo;{{ d.quote }}&rdquo;</span>{% endif %}
+        </li>
+        {% empty %}<li>The advert does not ask for any skills that could be recognised.</li>{% endfor %}
+    </ul>
+    <p class="muted">{% if advert.match_method == "rules" %}Skills were found with a fixed skill list because AI extraction was unavailable, so partial matches are not shown.{% else %}Skills were read from the advert by AI ({{ advert.match_method }}); each quote was checked against the advert. The AI never sees your profile, and Python calculated the score.{% endif %}</p>
+    {% else %}
     <h3>Matched</h3>
     <ul>{% for s in advert.matched %}<li>{{ s }}</li>{% empty %}<li>None</li>{% endfor %}</ul>
     <h3>Missing</h3>
     <ul>{% for s in advert.missing %}<li>{{ s }}</li>{% empty %}<li>None</li>{% endfor %}</ul>
+    {% endif %}
+    <form method="post" action="{% url 'advert_rematch' advert.pk %}">{% csrf_token %}
+        <button type="submit" class="btn-small">Match again</button>
+        <span class="muted">Use after changing your confirmed skills.</span></form>
 {% endif %}
 
 {% if advert.match_score != None %}

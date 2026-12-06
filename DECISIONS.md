@@ -229,6 +229,14 @@ The advert's required skills are found by searching for a fixed `KNOWN_SKILLS` l
 
 Limitation: skills outside the fixed list are missed. LLM extraction is the planned fix. Partial matches are not implemented.
 
+**Updated 2026-12-06 (Feature 10).** The AI reads the advert's skills; Python matches and scores them.
+- **The model never sees the profile.** It gets only the advert and returns requirements with exact quotes, required or preferred, and related skills. Sending the user's skill list to the model so it could judge fit was rejected: it would put personal data in every request and hand the model the fit decision. Python compares names instead.
+- **Matched, partial, missing.** Matched means the same skill or an alias (JS, Postgres), a short table of true synonyms. Related skills (SQL and PostgreSQL) are partial, never aliases. Partial earns half credit and required counts double preferred. These numbers are guesses until there are real adverts to tune on.
+- **Partial rests on the model's idea of "related".** Python only checks that a related name the model gave is one of the user's confirmed skills. A hand-made table of related skills would be deterministic but would miss most skills; the page shows which of the user's skills gave the partial credit so the user can judge it.
+- **Fallback to the fixed list, unlike scam screening.** With no AI result the old rule matching still runs, with no partials and a note saying so. That is safe because a match score cannot mislead the way a missing risk level would. A rules result tries the AI again on the next match.
+- **Requirements are stored on the advert** so "Match again" after a profile change costs no model call. Evidence (confirmed entries linked to the skill) is stored at match time and can go stale until the user matches again.
+- **The resume reads the stored match** and falls back to the old rule calculation for adverts matched before this change.
+
 ## Application tracking
 
 Statuses:
