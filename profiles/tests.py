@@ -23,28 +23,17 @@ from .models import (
 )
 
 from .matching import match_skills
-from .scam import screen_advert
-from .tasks import screen_advert_task   
+from .tasks import screen_advert_task
 
-class ScamScreeningTests(TestCase):
-    def test_high_risk(self):
-        text = (
-            "URGENT! Guaranteed job in Dubai, no interview. Pay a KES 5,000 "
-            "registration fee and send your ID copy to jobs@gmail.com or WhatsApp us only."
-        )
-        result = screen_advert(text)
-        self.assertEqual(result["level"], "High")
-        self.assertIn("Asks for a fee or deposit", result["indicators"])
 
-    def test_medium_risk(self):
-        result = screen_advert("Pay a registration fee to secure your slot. Apply now.")
-        self.assertEqual(result["level"], "Medium")
-
-    def test_low_risk(self):
-        text = "We are hiring a Python developer in Nairobi. Apply through our careers page."
-        result = screen_advert(text)
-        self.assertEqual(result["level"], "Low")
-        self.assertEqual(result["indicators"], [])
+def llm_result(**present):
+    """A valid LLM result with the given signals present (key=quote), for task tests."""
+    from .llm import SIGNALS
+    signals = {k: {"present": False, "quote": None} for k in SIGNALS}
+    for key, quote in present.items():
+        signals[key] = {"present": True, "quote": quote}
+    return {"ok": True, "signals": signals, "employer_website": "", "provider": "fake", "model_id": "fake-1",
+            "raw": "{}", "prompt_version": "test", "attempts": []}
 
 
 class MatchingTests(TestCase):
@@ -1918,7 +1907,8 @@ class ScreeningTaskTests(TestCase):
         fields.update(overrides)
         return Advert.objects.create(**fields)
 
-    def test_pasted_text_is_screened_and_matched(self):
+    @mock.patch("profiles.tasks.extract_signals", return_value=llm_result())
+    def test_pasted_text_is_screened_and_matched(self, llm_mock):
         advert = self.make_advert()
         screen_advert_task.call(advert.pk)
         advert.refresh_from_db()
@@ -1945,7 +1935,7 @@ class ScreeningTaskTests(TestCase):
         self.assertEqual(advert.screening_error, "The site could not be found.")
         self.assertEqual(advert.text, "")
 
-    @mock.patch("profiles.tasks.screen_advert", side_effect=RuntimeError("secret internal detail"))
+    @mock.patch("profiles.tasks.score_screening", side_effect=RuntimeError("secret internal detail"))
     def test_unexpected_error_is_hidden_and_reraised(self, screen_mock):
         advert = self.make_advert()
         with self.assertRaises(RuntimeError):
@@ -1967,7 +1957,11 @@ class ScreeningTaskTests(TestCase):
         advert.delete()
         screen_advert_task.call(pk)
 
-    def test_high_risk_skips_matching(self):
+    @mock.patch("profiles.tasks.extract_signals", return_value=llm_result(
+        asks_fee="Pay a KES 5,000 registration fee",
+        asks_sensitive_details="send your ID copy",
+    ))
+    def test_high_risk_skips_matching(self, llm_mock):
         advert = self.make_advert(
             text=(
                 "URGENT! Guaranteed job in Dubai, no interview. Pay a KES 5,000 "

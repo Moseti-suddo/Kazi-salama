@@ -9,19 +9,20 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from . import checks, llm
-from .models import Advert, CareerProfile, ScreeningResult
+from .models import Advert, CareerProfile, ScamFeedback, ScreeningResult
+from .scoring import score_screening
 from .tasks import screen_advert_task
 
 PASSWORD = "a-long-test-password-123"
 ADVERT = "Hiring cashiers. Pay a registration fee of KES 500 to start. Contact us on WhatsApp only."
 
 
-def good_reply(present=None):
+def good_reply(present=None, website=None):
     present = present or {}
     signals = {k: {"present": False, "quote": None} for k in llm.SIGNALS}
     for key, quote in present.items():
         signals[key] = {"present": True, "quote": quote}
-    return json.dumps({"signals": signals})
+    return json.dumps({"signals": signals, "employer_website": website})
 
 
 class FakeProvider:
@@ -36,17 +37,39 @@ class FakeProvider:
 
 class ParseReplyTests(SimpleTestCase):
     def test_valid_reply_with_quote(self):
-        out = llm.parse_reply(good_reply({"asks_fee": "Pay a registration fee of KES 500"}), ADVERT)
+        out = llm.parse_reply(good_reply({"asks_fee": "Pay a registration fee of KES 500"}), ADVERT)["signals"]
         self.assertTrue(out["asks_fee"]["present"])
         self.assertFalse(out["urgency_pressure"]["present"])
 
     def test_quote_match_ignores_case_and_spacing(self):
         reply = good_reply({"asks_fee": "pay a  REGISTRATION fee"})
-        self.assertTrue(llm.parse_reply(reply, ADVERT)["asks_fee"]["present"])
+        self.assertTrue(llm.parse_reply(reply, ADVERT)["signals"]["asks_fee"]["present"])
 
     def test_fenced_json_is_accepted(self):
         out = llm.parse_reply("```json\n" + good_reply() + "\n```", ADVERT)
-        self.assertEqual(set(out), set(llm.SIGNALS))
+        self.assertEqual(set(out["signals"]), set(llm.SIGNALS))
+
+    def test_employer_website_is_normalised_when_in_the_advert(self):
+        advert = ADVERT + " Visit https://www.Acme.co.ke/jobs for details."
+        out = llm.parse_reply(good_reply(website="https://www.Acme.co.ke/jobs"), advert)
+        self.assertEqual(out["employer_website"], "acme.co.ke")
+
+    def test_invented_employer_website_rejected(self):
+        with self.assertRaises(llm.InvalidReply):
+            llm.parse_reply(good_reply(website="acme.co.ke"), ADVERT)
+
+    def test_invalid_website_value_is_dropped_not_fatal(self):
+        out = llm.parse_reply(good_reply(website="not a website"), ADVERT)
+        self.assertEqual(out["employer_website"], "")
+
+    def test_website_must_be_text_or_null_and_key_is_required(self):
+        data = json.loads(good_reply())
+        data["employer_website"] = 5
+        with self.assertRaises(llm.InvalidReply):
+            llm.parse_reply(json.dumps(data), ADVERT)
+        del data["employer_website"]
+        with self.assertRaises(llm.InvalidReply):
+            llm.parse_reply(json.dumps(data), ADVERT)
 
     def test_invented_quote_rejected(self):
         with self.assertRaises(llm.InvalidReply):
@@ -266,12 +289,20 @@ class ScreeningStorageTests(TestCase):
         self.assertEqual(result.raw_reply, reply)
         self.assertEqual([s["label"] for s in result.present_signals], ["Asks fee"])
         self.assertEqual(result.check_rows[0]["status"], "Not found")
+        self.assertEqual(result.score_breakdown[0]["key"], "asks_fee")
+        self.advert.refresh_from_db()
+        self.assertEqual(self.advert.risk_level, "Medium")
+        self.assertEqual(self.advert.risk_score, 40)
+        self.assertIsNotNone(self.advert.match_score)
 
-    def test_no_provider_still_finishes_with_rule_result_and_a_stored_run(self):
+    def test_no_provider_finishes_with_no_risk_level_and_no_matching(self):
         screen_advert_task.call(self.advert.pk)
         self.advert.refresh_from_db()
         self.assertEqual(self.advert.screening_status, Advert.ScreeningStatus.DONE)
-        self.assertTrue(self.advert.risk_level)
+        self.assertEqual(self.advert.risk_level, "")
+        self.assertEqual(self.advert.risk_score, 0)
+        self.assertEqual(self.advert.indicators, [])
+        self.assertIsNone(self.advert.match_score)
         result = ScreeningResult.objects.get(advert=self.advert)
         self.assertFalse(result.llm_ok)
         self.assertEqual(result.signals, {})
@@ -298,3 +329,279 @@ class ScreeningStorageTests(TestCase):
         ScreeningResult.objects.create(advert=self.advert, llm_ok=False)
         page = self.client.get(reverse("advert_detail", args=[self.advert.pk]))
         self.assertContains(page, "AI screening was not available")
+
+
+def sig(**present):
+    out = {k: {"present": False, "quote": None} for k in llm.SIGNALS}
+    for key, quote in present.items():
+        out[key] = {"present": True, "quote": quote}
+    return out
+
+
+def check(name, status, detail="detail", **data):
+    return {"name": name, "status": status, "detail": detail, "data": data}
+
+
+class ScoringTests(SimpleTestCase):
+    def test_no_llm_result_means_no_level(self):
+        out = score_screening({}, [check("domain_age", "found", age_days=1)], llm_ok=False)
+        self.assertEqual((out["level"], out["score"], out["indicators"]), ("", 0, []))
+
+    def test_nothing_present_is_low_zero(self):
+        out = score_screening(sig(), [], True)
+        self.assertEqual((out["level"], out["score"]), ("Low", 0))
+
+    def test_fee_alone_is_medium(self):
+        out = score_screening(sig(asks_fee="pay a fee"), [], True)
+        self.assertEqual((out["level"], out["score"]), ("Medium", 40))
+        self.assertIn("\u201cpay a fee\u201d", out["indicators"][0])
+
+    def test_fee_plus_sensitive_details_is_high(self):
+        out = score_screening(sig(asks_fee="a", asks_sensitive_details="b"), [], True)
+        self.assertEqual((out["level"], out["score"]), ("High", 70))
+
+    def test_score_is_capped_at_100(self):
+        everything = {k: "q" for k in llm.SIGNALS if k != "free_email_contact"}
+        self.assertEqual(score_screening(sig(**everything), [], True)["score"], 100)
+
+    def test_thresholds(self):
+        from .scoring import level_for
+        self.assertEqual([level_for(n) for n in (0, 29, 30, 59, 60, 100)],
+                         ["Low", "Low", "Medium", "Medium", "High", "High"])
+
+    def test_free_email_counts_once_even_if_fact_and_signal_agree(self):
+        mail = check("contact_email", "found", free_provider=True)
+        out = score_screening(sig(free_email_contact="x@gmail.com"), [mail], True)
+        self.assertEqual(out["score"], 10)
+        self.assertEqual(len(out["breakdown"]), 1)
+
+    def test_python_fact_free_email_counts_without_the_model_signal(self):
+        mail = check("contact_email", "found", free_provider=True)
+        self.assertEqual(score_screening(sig(), [mail], True)["score"], 10)
+
+    def test_new_domain_points(self):
+        for days, points in ((30, 20), (200, 10), (400, 0)):
+            out = score_screening(sig(), [check("domain_age", "found", age_days=days)], True)
+            self.assertEqual(out["score"], points, days)
+
+    def test_unknown_and_not_found_checks_add_nothing(self):
+        checks_ = [check("domain_age", "unknown"), check("domain_age", "not_found"), check("nea_licence", "unknown")]
+        self.assertEqual(score_screening(sig(), checks_, True)["score"], 0)
+
+    def test_expired_nea_licence_adds_points(self):
+        out = score_screening(sig(), [check("nea_licence", "found", licence_current=False)], True)
+        self.assertEqual(out["score"], 20)
+
+    def test_current_nea_licence_adds_nothing(self):
+        self.assertEqual(score_screening(sig(), [check("nea_licence", "found", licence_current=True)], True)["score"], 0)
+
+    def test_abroad_recruitment_without_nea_listing(self):
+        out = score_screening(sig(overseas_recruitment="jobs in Qatar"), [check("nea_licence", "not_found")], True)
+        self.assertEqual(out["score"], 30)
+        out = score_screening(sig(), [check("nea_licence", "not_found")], True)
+        self.assertEqual(out["score"], 0)
+
+    def test_email_website_mismatch(self):
+        mismatch = check("email_vs_website", "found", matches=False)
+        self.assertEqual(score_screening(sig(), [mismatch], True)["score"], 15)
+        match = check("email_vs_website", "found", matches=True)
+        self.assertEqual(score_screening(sig(), [match], True)["score"], 0)
+
+
+class WebsiteCheckTests(SimpleTestCase):
+    def test_normalise_host(self):
+        self.assertEqual(checks.normalise_host("https://www.Acme.co.ke/jobs"), "acme.co.ke")
+        self.assertEqual(checks.normalise_host("acme.co.ke"), "acme.co.ke")
+        for bad in ["", None, "javascript:alert(1)", "10.0.0.1", "not a site"]:
+            self.assertEqual(checks.normalise_host(bad), "", bad)
+
+    def test_email_matches_website_including_subdomain(self):
+        out = checks.check_email_vs_website("hr@jobs.acme.co.ke", "acme.co.ke")
+        self.assertTrue(out["data"]["matches"])
+
+    def test_email_differs_from_website(self):
+        out = checks.check_email_vs_website("hr@acme-careers.com", "acme.co.ke")
+        self.assertIs(out["data"]["matches"], False)
+
+    def test_free_or_missing_email_or_site_is_unknown(self):
+        self.assertEqual(checks.check_email_vs_website("a@gmail.com", "acme.co.ke")["status"], "unknown")
+        self.assertEqual(checks.check_email_vs_website("no email", "acme.co.ke")["status"], "unknown")
+        self.assertEqual(checks.check_email_vs_website("hr@acme.co.ke", "")["status"], "unknown")
+
+    def test_no_website_runs_nothing(self):
+        self.assertEqual(checks.run_website_checks(SimpleNamespace(text="x"), ""), [])
+
+    def test_same_site_as_advert_link_is_not_age_checked_twice(self):
+        with mock.patch("profiles.checks.check_domain_age") as age:
+            checks.run_website_checks(SimpleNamespace(text="x"), "acme.co.ke", already_checked_host="www.acme.co.ke")
+        age.assert_not_called()
+
+
+class WebsiteInTaskTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("amina", "amina@example.com", PASSWORD)
+        self.profile = CareerProfile.objects.create(user=self.user, full_name="Amina Otieno")
+
+    def run_task(self, advert, extracted="", ):
+        from .tests import llm_result
+        result = llm_result()
+        result["employer_website"] = extracted
+        with override_settings(SCREENING_CHECKS_ENABLED=True), \
+                mock.patch("profiles.tasks.run_checks", return_value=[]), \
+                mock.patch("profiles.tasks.extract_signals", return_value=result), \
+                mock.patch("profiles.tasks.run_website_checks", return_value=[]) as website_checks:
+            screen_advert_task.call(advert.pk)
+        return website_checks
+
+    def make(self, **kw):
+        return Advert.objects.create(profile=self.profile, title="t", text=ADVERT,
+                                     screening_status=Advert.ScreeningStatus.SCREENING, **kw)
+
+    def test_user_website_wins_over_extracted(self):
+        advert = self.make(company_website="https://www.acme.co.ke")
+        website_checks = self.run_task(advert, extracted="other.com")
+        self.assertEqual(website_checks.call_args.args[1], "acme.co.ke")
+
+    def test_extracted_website_used_when_user_gave_none(self):
+        advert = self.make()
+        website_checks = self.run_task(advert, extracted="other.com")
+        self.assertEqual(website_checks.call_args.args[1], "other.com")
+        self.assertEqual(ScreeningResult.objects.get(advert=advert).extracted_website, "other.com")
+
+
+class RescreenAndFeedbackTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("amina", "amina@example.com", PASSWORD)
+        self.other = User.objects.create_user("bob", "bob@example.com", PASSWORD)
+        self.client.force_login(self.user)
+        self.profile = CareerProfile.objects.create(user=self.user, full_name="Amina Otieno")
+        self.advert = Advert.objects.create(
+            profile=self.profile, title="Cashier", text=ADVERT, risk_level="Medium",
+            screening_status=Advert.ScreeningStatus.DONE,
+        )
+
+    def post(self, name, **data):
+        return self.client.post(reverse(name, args=[self.advert.pk]), data)
+
+    def test_page_without_risk_level_says_so_and_offers_rescreen(self):
+        self.advert.risk_level = ""
+        self.advert.save()
+        page = self.client.get(reverse("advert_detail", args=[self.advert.pk]))
+        self.assertContains(page, "No risk level")
+        self.assertContains(page, "Screen again")
+        self.assertContains(page, "Matching was skipped because the advert has no risk level")
+        self.assertNotContains(page, "Low risk")
+
+    def test_rescreen_restarts_only_an_advert_with_no_level(self):
+        self.post("advert_rescreen")
+        self.advert.refresh_from_db()
+        self.assertEqual(self.advert.risk_level, "Medium")  # finished result is not replaced
+        self.advert.risk_level = ""
+        self.advert.save()
+        self.post("advert_rescreen")
+        self.advert.refresh_from_db()
+        self.assertNotEqual(self.advert.screening_status, "failed")
+        self.assertEqual(self.advert.risk_level, "")  # no provider in tests: still no level
+
+    def test_other_users_cannot_use_the_endpoints(self):
+        self.client.force_login(self.other)
+        for name in ("advert_rescreen", "advert_feedback", "advert_feedback_dismiss"):
+            self.assertEqual(self.post(name, verdict="scam").status_code, 404, name)
+
+    def test_feedback_is_saved_with_the_shown_level_and_can_change(self):
+        self.post("advert_feedback", verdict="scam", what_happened="asked_money")
+        fb = ScamFeedback.objects.get(advert=self.advert)
+        self.assertEqual((fb.verdict, fb.what_happened, fb.shown_risk_level), ("scam", "asked_money", "Medium"))
+        self.post("advert_feedback", verdict="genuine", what_happened="")
+        self.assertEqual(ScamFeedback.objects.filter(advert=self.advert).count(), 1)
+        self.assertEqual(ScamFeedback.objects.get(advert=self.advert).verdict, "genuine")
+
+    def test_invalid_feedback_is_rejected_and_nothing_saved(self):
+        response = self.post("advert_feedback", verdict="maybe")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ScamFeedback.objects.exists())
+
+    def test_feedback_not_accepted_while_screening(self):
+        self.advert.screening_status = Advert.ScreeningStatus.SCREENING
+        self.advert.save()
+        self.post("advert_feedback", verdict="scam")
+        self.assertFalse(ScamFeedback.objects.exists())
+
+    def test_prompt_appears_for_rejected_until_dismissed_or_answered(self):
+        url = reverse("advert_detail", args=[self.advert.pk])
+        self.assertNotContains(self.client.get(url), "Did you find out whether")
+        self.advert.status = Advert.Status.REJECTED
+        self.advert.save()
+        self.assertContains(self.client.get(url), "Did you find out whether")
+        self.post("advert_feedback_dismiss")
+        self.assertNotContains(self.client.get(url), "Did you find out whether")
+        self.advert.refresh_from_db()
+        self.assertTrue(self.advert.feedback_dismissed)
+
+    def test_prompt_hidden_once_answered(self):
+        self.advert.status = Advert.Status.WITHDRAWN
+        self.advert.save()
+        self.post("advert_feedback", verdict="unsure")
+        page = self.client.get(reverse("advert_detail", args=[self.advert.pk]))
+        self.assertNotContains(page, "Did you find out whether")
+        self.assertContains(page, "Your answer: <strong>Not sure</strong>")
+
+    def test_feedback_is_removed_with_the_advert(self):
+        self.post("advert_feedback", verdict="scam")
+        self.advert.delete()
+        self.assertFalse(ScamFeedback.objects.exists())
+
+    def test_employer_website_field_on_the_form(self):
+        from .forms import AdvertForm
+        form = AdvertForm({"title": "t", "text": ADVERT, "company_website": "acme.co.ke"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["company_website"], "https://acme.co.ke")
+        bad = AdvertForm({"title": "t", "text": ADVERT, "company_website": "not a url"})
+        self.assertFalse(bad.is_valid())
+
+
+class EvaluateCommandTests(SimpleTestCase):
+    def run_command(self, lines, results):
+        import tempfile
+        from io import StringIO
+        from django.core.management import call_command
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as fh:
+            fh.write("\n".join(json.dumps(line) for line in lines))
+        out = StringIO()
+        with mock.patch("profiles.management.commands.evaluate_screening.get_providers", return_value=[object()]), \
+                mock.patch("profiles.management.commands.evaluate_screening.extract_signals", side_effect=results):
+            call_command("evaluate_screening", file=fh.name, stdout=out)
+        return out.getvalue()
+
+    def test_reports_precision_recall_and_disagreements(self):
+        from .tests import llm_result
+        lines = [
+            {"id": "a", "label": "scam", "text": "x"},
+            {"id": "b", "label": "scam", "text": "x"},
+            {"id": "c", "label": "genuine", "text": "x"},
+            {"id": "d", "label": "genuine", "text": "x"},
+            {"id": "e", "label": "genuine", "text": "x"},
+        ]
+        failed = llm_result()
+        failed["ok"] = False
+        results = [llm_result(asks_fee="q", asks_sensitive_details="q"), llm_result(),
+                   llm_result(asks_fee="q"), llm_result(), failed]
+        text = self.run_command(lines, results)
+        self.assertIn("4 assessed, 1 not assessed", text)
+        self.assertIn("caught scams 1, missed scams 1, genuine flagged 1, genuine passed 1", text)
+        self.assertIn("precision 50%  recall 50%", text)
+        self.assertIn("b (scam) scored Low", text)
+        self.assertIn("c (genuine) scored Medium", text)
+
+    def test_bad_label_is_an_error(self):
+        from django.core.management.base import CommandError
+        with self.assertRaises(CommandError):
+            self.run_command([{"id": "a", "label": "maybe", "text": "x"}], [])
+
+    def test_shipped_dataset_is_valid(self):
+        from pathlib import Path
+        from django.conf import settings
+        rows = [json.loads(line) for line in (Path(settings.BASE_DIR) / "evaluation" / "adverts.jsonl").read_text().splitlines()]
+        self.assertGreaterEqual(len(rows), 16)
+        self.assertEqual(len({r["id"] for r in rows}), len(rows))
+        self.assertTrue(all(r["label"] in ("scam", "genuine") and r["text"] for r in rows))

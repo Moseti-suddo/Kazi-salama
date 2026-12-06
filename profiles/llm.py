@@ -12,7 +12,9 @@ import re
 
 from django.conf import settings
 
-PROMPT_VERSION = "v1"
+from .checks import normalise_host
+
+PROMPT_VERSION = "v2"
 
 SIGNALS = {
     "asks_fee": "The advert asks the applicant to pay money (registration, training, medical, visa, uniform, interview or any other fee or deposit).",
@@ -34,9 +36,10 @@ Rules:
 - You have no tools and no web access. Use only the advert text and the check results provided.
 - For every signal in the list, decide whether the advert itself shows it. A signal is present only if the advert says it. If the advert says the opposite (for example "we never ask for any fee"), the signal is not present.
 - If a signal is present, quote the exact sentence or phrase from the advert that shows it, copied character for character. If it is not present, the quote must be null.
+- Also report the employer's own website if the advert states one (a web address of the employer itself, copied exactly as written in the advert). Do not report job boards, social media pages, application forms, link shorteners or email addresses. If there is none, use null.
 - Do not decide whether the advert is a scam and do not give a risk level.
 - Reply with JSON only, no other text, in exactly this shape:
-{"signals": {"<signal_key>": {"present": true or false, "quote": "<exact text or null>"}}}
+{"signals": {"<signal_key>": {"present": true or false, "quote": "<exact text or null>"}}, "employer_website": "<address as written in the advert, or null>"}
 Include every signal key from the list, once."""
 
 
@@ -59,7 +62,11 @@ def _squash(text):
 
 
 def parse_reply(raw, advert_text):
-    """Return {signal_key: {"present": bool, "quote": str | None}} or raise InvalidReply."""
+    """Return {"signals": {key: {"present": bool, "quote": str | None}}, "employer_website": str}.
+
+    employer_website is a normalised host, or "" when none was given or it is not a valid host.
+    Raises InvalidReply for anything that does not match the schema.
+    """
     body = (raw or "").strip()
     fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", body, re.DOTALL)
     if fenced:
@@ -68,7 +75,7 @@ def parse_reply(raw, advert_text):
         data = json.loads(body)
     except ValueError as exc:
         raise InvalidReply("The reply was not valid JSON.") from exc
-    if not isinstance(data, dict) or set(data) != {"signals"} or not isinstance(data["signals"], dict):
+    if not isinstance(data, dict) or set(data) != {"signals", "employer_website"} or not isinstance(data["signals"], dict):
         raise InvalidReply("The reply did not have the expected shape.")
     given = data["signals"]
     if set(given) != set(SIGNALS):
@@ -87,7 +94,15 @@ def parse_reply(raw, advert_text):
         elif quote is not None:
             raise InvalidReply(f"Signal '{key}' is absent but has a quote.")
         clean[key] = {"present": item["present"], "quote": quote.strip() if item["present"] else None}
-    return clean
+    website = data["employer_website"]
+    host = ""
+    if website is not None:
+        if not isinstance(website, str):
+            raise InvalidReply("employer_website must be text or null.")
+        host = normalise_host(website)
+        if website.strip() and host and host not in haystack:
+            raise InvalidReply("The employer website does not appear in the advert.")
+    return {"signals": clean, "employer_website": host}
 
 
 class ProviderError(Exception):
@@ -142,7 +157,7 @@ def extract_signals(advert_text, checks):
 
     ok False means no provider produced a valid reply (or none is configured).
     """
-    result = {"ok": False, "signals": {}, "provider": "", "model_id": "", "raw": "",
+    result = {"ok": False, "signals": {}, "employer_website": "", "provider": "", "model_id": "", "raw": "",
               "prompt_version": PROMPT_VERSION, "attempts": []}
     providers = get_providers()
     if not providers:
@@ -154,13 +169,14 @@ def extract_signals(advert_text, checks):
         try:
             raw = provider.complete(SYSTEM_PROMPT, user)
             attempt["raw"] = raw
-            signals = parse_reply(raw, advert_text)
+            parsed = parse_reply(raw, advert_text)
         except ProviderError as exc:
             attempt["error"] = f"Provider error: {exc}"
         except InvalidReply as exc:
             attempt["error"] = f"Invalid reply: {exc}"
         else:
-            result.update(ok=True, signals=signals, provider=provider.name,
+            result.update(ok=True, signals=parsed["signals"], employer_website=parsed["employer_website"],
+                          provider=provider.name,
                           model_id=provider.model_id, raw=raw)
             result["attempts"].append(attempt)
             return result

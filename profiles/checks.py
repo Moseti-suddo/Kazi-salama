@@ -177,3 +177,59 @@ def run_checks(advert):
         except Exception:  # a check must never break screening
             checks.append(_result("check_error", "unknown", "A check failed to run."))
     return checks
+
+
+def normalise_host(value):
+    """Turn "https://www.Acme.co.ke/careers" or "acme.co.ke" into "acme.co.ke", or "" if invalid."""
+    value = (value or "").strip().lower()
+    if not value:
+        return ""
+    if "//" not in value:
+        value = "//" + value
+    try:
+        host = urllib.parse.urlsplit(value).hostname or ""
+    except ValueError:
+        return ""
+    host = host.removeprefix("www.")
+    return host if HOST_RE.match(host) else ""
+
+
+def registrable(host):
+    domains = candidate_domains(host)
+    return domains[-1] if domains else ""
+
+
+def check_email_vs_website(text, website_host):
+    """Does an own-domain contact email belong to the employer's website?"""
+    name = "email_vs_website"
+    site = registrable(website_host)
+    if not site:
+        return _result(name, "unknown", "No employer website to compare the contact email with.")
+    own = [e for e in extract_emails(text) if e.rsplit("@", 1)[1] not in FREE_EMAIL_DOMAINS]
+    if not own:
+        return _result(name, "unknown", "No own-domain contact email to compare with the employer website.", website=site)
+    mails = {registrable(e.rsplit("@", 1)[1]) for e in own}
+    if mails == {site}:
+        return _result(name, "found", f"Contact email domain matches the employer website ({site}).",
+                       matches=True, website=site, email_domains=sorted(mails))
+    return _result(
+        name, "found",
+        f"Contact email domain ({', '.join(sorted(mails))}) differs from the employer website ({site}).",
+        matches=False, website=site, email_domains=sorted(mails),
+    )
+
+
+def run_website_checks(advert, website_host, already_checked_host=""):
+    """Checks that need the employer website. Never raises."""
+    if not website_host:
+        return []
+    results = []
+    jobs = [lambda: check_email_vs_website(advert.text, website_host)]
+    if registrable(website_host) != registrable(already_checked_host):
+        jobs.append(lambda: check_domain_age(website_host, "Employer website"))
+    for job in jobs:
+        try:
+            results.append(job())
+        except Exception:
+            results.append(_result("check_error", "unknown", "A check failed to run."))
+    return results

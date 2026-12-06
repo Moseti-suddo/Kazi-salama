@@ -19,7 +19,7 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
 - Skills page at `/profile/skills/`
 - `get_profile()` helper (fixes the crash when a user has no CareerProfile)
 - Advert model and migration 0006
-- `profiles/scam.py`: rule-based scam screening (8 weighted rules, Low / Medium / High)
+- `profiles/scam.py`: rule-based scam screening (8 weighted rules, Low / Medium / High); deleted 2026-12-06, replaced by `profiles/scoring.py`
 - `profiles/matching.py`: skill matching from confirmed skills only, against a fixed skill list
 - Advert submit at `/adverts/`, redirect to the detail page, risk result and indicators shown
 - Application status update on the advert detail page
@@ -191,6 +191,18 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - Slip fixed during the build: the first model edit landed inside `Achievement` (a string replace matched the first `__str__`); caught in the diff and redone at the end of the file
   - Not done: the "email domain matches the company website" check (no company website is collected); a second and third provider; the browser check of the new section; the step 3b browser check is still outstanding. In immediate mode a screening can now take up to about a minute (checks plus the model call)
 
+- Feature 9 steps 6, 7 and 8 (scoring, feedback, evaluation) plus employer website, 2026-12-06, edited by the agent at the user's request:
+  - New `profiles/scoring.py`: `score_screening(signals, checks, llm_ok)` is the only place that sets Low, Medium or High (Low below 30, Medium 30 to 59, High 60 or more, capped at 100). Signal weights: fee 40, pay-before-paid 35, sensitive details 30, guaranteed job 15, unrealistic pay 15, off-platform contact 15, abroad recruitment 10, urgency 10, vague employer 10. Check points: free email 10 (counted once whether the Python fact or the model signal), domain registered under 90 days 20 or under a year 10, NEA licence not current 20, abroad recruitment but not on the NEA list 20, contact email domain differs from the employer website 15. Unknown or not-found checks add nothing. **Starting values, not tuned on real adverts**
+  - **No LLM result means no risk level** (`risk_level` is now blank-able, migration 0014): the page says full screening is unavailable and offers "Screen again" (`/adverts/<id>/rescreen/`, only for a finished advert with no level); matching is skipped (override button still works); the list shows "No risk level". `profiles/scam.py` (the regex rules) and its 3 tests were deleted
+  - Employer website: optional `Advert.company_website` form field, plus the model extracts `employer_website` (prompt v2; it must appear in the advert text or the reply is rejected). The user's value wins. New checks `check_email_vs_website` and a domain-age check on the employer site run after the model call (`run_website_checks`)
+  - `ScreeningResult` gains `extracted_website` and `score_breakdown`; the page section is now "How this was worked out" with checks, signals with quotes, and the points added
+  - Feedback: new `ScamFeedback` (one per advert, verdict scam / genuine / not sure, optional what happened, the risk level shown at the time, stored apart from the screening result). "Was this a scam?" form on every finished advert; when the status is Rejected or Withdrawn and nothing is answered, a prompt appears with "Not now" (`Advert.feedback_dismissed`). Endpoints `/adverts/<id>/feedback/` and `/feedback/dismiss/`. Consent for training use is still not built; not needed until training
+  - Evaluation: `python manage.py evaluate_screening [--checks] [--file]` scores `evaluation/adverts.jsonl` and prints precision, recall and disagreements at the Medium-or-High and High-only cut-offs. **The 16 shipped adverts are synthetic, written by the assistant, so the 100% result on them proves only that the pipeline works.** Real, verified Kenyan adverts must be added; see `evaluation/README.md`
+  - Migration `0014_screening_scoring_feedback`: additive columns and one new table; `sqlmigrate` checked before applying
+  - `python manage.py test`: 307 pass; `makemigrations --check --dry-run`: `No changes detected` (both seen 2026-12-06). Live runs seen: `evaluate_screening` on the 16 seeds (8 of 8 scams High, 8 of 8 genuine Low, 0 not assessed), and the real task end to end inside a rolled-back transaction (fee, abroad, urgency and free-email indicators, NEA match, website extracted, High 70, nothing saved)
+  - Slips fixed during the build: the old regex tests and my `parse_reply` return type broke 11 tests, updated
+  - Not done: browser check of the new page sections and forms; the step 3b browser check; second and third providers (the user asked to be reminded); consent for using feedback in training; weights and thresholds tuning on real adverts
+
 ## Code provided, not yet verified
 
 - High-risk path: matching skipped, override button
@@ -236,9 +248,9 @@ Checked the documentation against the code:
 - `TASK_BACKEND` defaults to `immediate`, which runs screening inside the request. A deployment must set `TASK_BACKEND=database` and run `db_worker`, or a slow fetch holds a web worker for up to about 20 s. Any unknown value falls back to `immediate`
 - A failed screening keeps the advert; the user pastes text on the advert page to retry. The old behaviour (staying on the form with an error, nothing saved) is gone. The "fetched from the link" message was removed because the fetch no longer happens in the request
 - URL fetching cannot read pages that need JavaScript or a login, and sites such as LinkedIn usually block it; the user is asked to paste the text. Fetched text is not re-checked after saving: the stored text is what is screened. The fetcher allows ports 80 and 443 only
-- Scam rule weights and thresholds are starting values. They have not been validated against real adverts.
+- Scoring weights and thresholds (`profiles/scoring.py`) are starting values. They have not been validated against real adverts. The NEA check uses an undocumented public endpoint used by the NEA website and may change; failure gives Unknown.
 - Matching only recognises the fixed `KNOWN_SKILLS` list plus the user's confirmed skills. Unusual skills in an advert are missed. No partial-match category yet.
-- LLM extraction is not built. The rule engine and fixed skill list do all the work.
+- LLM extraction is built for scam signals only. Skill matching still uses the fixed list.
 - Resume generation is built although earlier documents listed CV generation as deferred. See DECISIONS.md.
 - Certifications and Achievements are shown on the resume but are not used by matching or for ordering
 - Edit and remove exist for every profile entry type; personal details have edit only, by decision
@@ -246,6 +258,17 @@ Checked the documentation against the code:
 - The wizard is navigation only. There is no separate Save Draft button, and an entry cannot be saved with required fields blank. Clicking Next or Back is a plain link, so text typed but not saved is lost. Entry forms are not embedded in a single wizard page
 - Confirm all confirms every unconfirmed entry in one click (the user chose this). It bypasses the "reviewed individually" ideal, so the button asks for a browser confirmation. It also confirms an old undated achievement, which can exist because the date is required in the form only
 - The Review page has no sidebar link; it is reached from the wizard strip and the Next link on Achievements
+
+## Open reminders (Feature 9, as of 2026-12-06)
+
+- Add a second and third LLM provider to the chain (a new class in `profiles/llm.py` plus its name in `SCREENING_PROVIDERS`). Options: small xAI top-up, another provider after checking its data terms, or a second Bedrock model
+- Add real, verified Kenyan adverts (scams and genuine) to `evaluation/adverts.jsonl`, rerun `python manage.py evaluate_screening`, then tune the weights and thresholds in `profiles/scoring.py`. The 16 shipped adverts are synthetic
+- Browser checks never done: step 3b (screening page, retry, `TASK_BACKEND=database` with `python manage.py db_worker`), the new "How this was worked out" section, the employer website field, the "Was this a scam?" form and prompt, "Screen again", plus the older "Code provided, not yet verified" list and Django Admin
+- Consent for using feedback and advert text in training (needed before any training, not before collecting answers)
+- Recheck the final November AWS invoice for Bedrock charges; optionally ask AWS support why Sonnet 5.5 is unavailable
+- The NEA lookup uses an undocumented endpoint; if it stops working the check returns Unknown
+- In immediate mode a screening can take up to about a minute; deployment needs `TASK_BACKEND=database` and `db_worker`, and `DEBUG` and `ALLOWED_HOSTS` moved to the environment
+- Next feature after Feature 9: 10 Matching (partial matches, supporting evidence), then 11 Tracker, 12 Resume
 
 ## Current blocker
 
@@ -265,9 +288,9 @@ Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, o
 3. Background screening: backend installed and proven (step 3a, `3a6f1e0`); screening task, `TASK_BACKEND` switch, HTMX polling page and retry form built and tested (step 3b, 233 tests pass). **Remaining for step 3: the browser check listed under step 3b above.** The LLM is added right after as its own step (the user wants it soon), replacing the regex screening inside the same task. Polling is HTMX, vendored in `static/js/` (decided with the user 2026-11-30)
 4. External checks: domain age, contact email and NEA licence built 2026-12-06 (email-vs-website still open)
 5. Screening result model, LLM JSON schema and validation and Bedrock provider built 2026-12-06 (second and third providers still to add; no-LLM mode shows the rule result for now). The user sets up AWS Bedrock access and an xAI key in parallel; model choice to be checked against current documentation
-6. Python scoring and the result page
-7. "Was this a scam?" feedback
-8. Hand-labelled Kenyan evaluation set and scoring script
+6. Python scoring and the result page (built 2026-12-06)
+7. "Was this a scam?" feedback (built 2026-12-06)
+8. Evaluation script and a synthetic seed set (built 2026-12-06). **Still needed: real, verified Kenyan adverts**
 
 Still open from the earlier review: the "Code provided, not yet verified" list above has never been checked in the browser, and matching (Feature 10) gaps remain (partial matches, supporting evidence). Tailwind stays deferred. Do not start GitHub evidence, CV extraction, ad collection or the daily agent.
 

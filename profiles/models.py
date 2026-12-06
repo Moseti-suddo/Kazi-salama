@@ -241,8 +241,9 @@ class Advert(models.Model):
     title = models.CharField(max_length=200)
     company = models.CharField(max_length=200, blank=True)
     source_url = models.URLField(blank=True)
+    company_website = models.URLField(blank=True)
     text = models.TextField()
-    risk_level = models.CharField(max_length=10)
+    risk_level = models.CharField(max_length=10, blank=True)
     risk_score = models.PositiveIntegerField(default=0)
     indicators = models.JSONField(default=list)
     matched = models.JSONField(default=list)
@@ -253,6 +254,7 @@ class Advert(models.Model):
         max_length=20, choices=ScreeningStatus.choices, default=ScreeningStatus.DONE
     )
     screening_error = models.CharField(max_length=300, blank=True)
+    feedback_dismissed = models.BooleanField(default=False)
     deadline = models.DateField(blank=True, null=True)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -281,6 +283,8 @@ class ScreeningResult(models.Model):
     prompt_version = models.CharField(max_length=20, blank=True)
     raw_reply = models.TextField(blank=True)
     attempts = models.JSONField(default=list)
+    extracted_website = models.CharField(max_length=253, blank=True)
+    score_breakdown = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -302,3 +306,28 @@ class ScreeningResult(models.Model):
             {"label": key.replace("_", " ").capitalize(), "quote": item.get("quote", "")}
             for key, item in self.signals.items() if item.get("present")
         ]
+
+
+class ScamFeedback(models.Model):
+    """The user's own answer to "Was this a scam?", stored apart from the screening result."""
+
+    class Verdict(models.TextChoices):
+        SCAM = "scam", "It was a scam"
+        GENUINE = "genuine", "It was genuine"
+        UNSURE = "unsure", "Not sure"
+
+    class Happened(models.TextChoices):
+        ASKED_MONEY = "asked_money", "They asked me for money"
+        ASKED_DETAILS = "asked_details", "They asked for ID or bank details"
+        NO_REPLY = "no_reply", "They never replied"
+        OTHER = "other", "Something else"
+
+    advert = models.OneToOneField(Advert, on_delete=models.CASCADE, related_name="feedback")
+    verdict = models.CharField(max_length=10, choices=Verdict.choices)
+    what_happened = models.CharField(max_length=20, choices=Happened.choices, blank=True)
+    shown_risk_level = models.CharField(max_length=10, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.get_verdict_display()} (advert {self.advert_id})"

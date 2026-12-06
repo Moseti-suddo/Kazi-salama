@@ -8,6 +8,7 @@ from .models import (
     Education,
     Experience,
     Project,
+    ScamFeedback,
     Skill,
 )
 
@@ -289,9 +290,11 @@ class AchievementForm(forms.ModelForm):
 class AdvertForm(forms.ModelForm):
     class Meta:
         model = Advert
-        fields = ["title", "company", "source_url", "text", "deadline"]
-        labels = {"source_url": "Advert link", "text": "Advert text"}
+        fields = ["title", "company", "company_website", "source_url", "text", "deadline"]
+        labels = {"source_url": "Advert link", "text": "Advert text", "company_website": "Employer website"}
         help_texts = {
+            "company_website": "Optional. The employer's own website, if you know it. "
+            "It is used to check the contact email and how old the site is.",
             "source_url": "Give the link and leave the text empty to fetch the page. "
             "Some sites, such as LinkedIn, block this; paste the text instead.",
             "text": "Paste the full advert. If you fill this in, the link is kept "
@@ -323,3 +326,12 @@ class AdvertRetryForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 10}),
         help_text="Paste the full advert, then screen it again.",
     )
+
+
+class ScamFeedbackForm(forms.ModelForm):
+    class Meta:
+        model = ScamFeedback
+        fields = ["verdict", "what_happened"]
+        labels = {"verdict": "Was this a scam?", "what_happened": "What happened? (optional)"}
+        widgets = {"verdict": forms.RadioSelect}
+

@@ -18,6 +18,7 @@ from .forms import (
     ProjectForm,
     SkillForm,
     AdvertRetryForm,
+    ScamFeedbackForm,
 )
 from .matching import match_skills, _found, apply_match
 from .models import (
@@ -28,6 +29,7 @@ from .models import (
     Education,
     Experience,
     Project,
+    ScamFeedback,
     Skill,
 )
 
@@ -601,7 +603,20 @@ def _start_screening(advert):
 def _detail_context(advert, retry_form=None):
     if retry_form is None and advert.screening_status == Advert.ScreeningStatus.FAILED:
         retry_form = AdvertRetryForm(initial={"text": advert.text})
-    return {"advert": advert, "statuses": Advert.Status.choices, "retry_form": retry_form}
+    feedback = ScamFeedback.objects.filter(advert=advert).first()
+    ask_feedback = (
+        feedback is None
+        and not advert.feedback_dismissed
+        and advert.status in (Advert.Status.REJECTED, Advert.Status.WITHDRAWN)
+    )
+    return {
+        "advert": advert,
+        "statuses": Advert.Status.choices,
+        "retry_form": retry_form,
+        "feedback": feedback,
+        "feedback_form": ScamFeedbackForm(instance=feedback),
+        "ask_feedback": ask_feedback,
+    }
 
 
 @login_required
@@ -650,6 +665,46 @@ def advert_retry(request, pk):
         return render(request, "profiles/advert_detail.html", _detail_context(advert, form))
     advert.text = form.cleaned_data["text"]
     _start_screening(advert)
+    return redirect("advert_detail", pk=pk)
+
+
+@login_required
+@require_POST
+def advert_rescreen(request, pk):
+    advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
+    # Only for an advert that finished without a risk level (no AI result). A finished
+    # result is never silently replaced.
+    if advert.screening_status == Advert.ScreeningStatus.DONE and not advert.risk_level:
+        _start_screening(advert)
+    return redirect("advert_detail", pk=pk)
+
+
+@login_required
+@require_POST
+def advert_feedback(request, pk):
+    advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
+    if advert.screening_status != Advert.ScreeningStatus.DONE:
+        return redirect("advert_detail", pk=pk)
+    feedback = ScamFeedback.objects.filter(advert=advert).first()
+    form = ScamFeedbackForm(request.POST, instance=feedback)
+    if form.is_valid():
+        saved = form.save(commit=False)
+        saved.advert = advert
+        saved.shown_risk_level = advert.risk_level
+        saved.save()
+        messages.success(request, "Thank you. Your answer was saved.")
+        return redirect("advert_detail", pk=pk)
+    context = _detail_context(advert)
+    context["feedback_form"] = form
+    return render(request, "profiles/advert_detail.html", context)
+
+
+@login_required
+@require_POST
+def advert_feedback_dismiss(request, pk):
+    advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
+    advert.feedback_dismissed = True
+    advert.save(update_fields=["feedback_dismissed", "updated_at"])
     return redirect("advert_detail", pk=pk)
 
 

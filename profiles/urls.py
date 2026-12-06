@@ -38,7 +38,10 @@ from .views import (
     review_toggle_personal,
     review_confirm_all,
     advert_screening,
-    advert_retry
+    advert_retry,
+    advert_rescreen,
+    advert_feedback,
+    advert_feedback_dismiss,
 )
 
 urlpatterns = [
@@ -55,6 +58,9 @@ urlpatterns = [
     path("adverts/<int:pk>/", advert_detail, name="advert_detail"),
     path("adverts/<int:pk>/screening/", advert_screening, name="advert_screening"),
     path("adverts/<int:pk>/retry/", advert_retry, name="advert_retry"),
+    path("adverts/<int:pk>/rescreen/", advert_rescreen, name="advert_rescreen"),
+    path("adverts/<int:pk>/feedback/", advert_feedback, name="advert_feedback"),
+    path("adverts/<int:pk>/feedback/dismiss/", advert_feedback_dismiss, name="advert_feedback_dismiss"),
     path("adverts/<int:pk>/override/", advert_override, name="advert_override"),
     path("adverts/<int:pk>/status/", advert_status, name="advert_status"),
     path("adverts/<int:pk>/delete/", advert_delete, name="advert_delete"),

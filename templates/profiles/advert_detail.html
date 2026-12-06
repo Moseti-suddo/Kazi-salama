@@ -18,6 +18,12 @@
 </form>
 {% else %}
 <h2>Scam-risk screening</h2>
+{% if not advert.risk_level %}
+<p><span class="badge warn">No risk level</span></p>
+<p>Full screening is unavailable right now, so this advert has no risk level. That does not mean it is safe. Check the employer yourself, and try again later.</p>
+<form method="post" action="{% url 'advert_rescreen' advert.pk %}">{% csrf_token %}
+    <button type="submit" class="btn-small">Screen again</button></form>
+{% else %}
 <p><span class="badge {% if advert.risk_level == 'Low' %}ok{% else %}warn{% endif %}">{{ advert.risk_level }} risk</span>
    <span class="muted">score {{ advert.risk_score }}/100</span></p>
 <ul>
@@ -31,11 +37,12 @@
 <p>No major indicators found, but always verify the employer yourself.</p>
 {% endif %}
 <p class="muted">This is a warning indicator, not proof of fraud.</p>
+{% endif %}
 
 {% with screening=advert.latest_screening %}
 {% if screening %}
 <details>
-    <summary>Checks and AI-extracted signals</summary>
+    <summary>How this was worked out</summary>
     <h3>Checks</h3>
     <ul>
         {% for c in screening.check_rows %}<li><strong>{{ c.status }}</strong>: {{ c.detail }}</li>{% empty %}<li>No external checks were run.</li>{% endfor %}
@@ -47,8 +54,14 @@
         {% for s in screening.present_signals %}<li><strong>{{ s.label }}</strong>: &ldquo;{{ s.quote }}&rdquo;</li>{% empty %}<li>No warning signals found in the advert text.</li>{% endfor %}
     </ul>
     <p class="muted">Each quote was checked against the advert text. Model: {{ screening.model_id }}.</p>
+    {% if screening.extracted_website and not advert.company_website %}<p class="muted">Employer website read from the advert: {{ screening.extracted_website }}</p>{% endif %}
+    <h3>Score</h3>
+    <ul>
+        {% for b in screening.score_breakdown %}<li>+{{ b.points }} {{ b.label }}</li>{% empty %}<li>No points added.</li>{% endfor %}
+    </ul>
+    <p class="muted">Python adds these points. The AI only reports what the advert says; it does not choose the risk level.</p>
     {% else %}
-    <p>AI screening was not available for this advert, so only the rule-based result above is shown.</p>
+    <p>AI screening was not available for this advert, so no risk level was calculated.</p>
     {% endif %}
 </details>
 {% endif %}
@@ -61,7 +74,7 @@
 
 <h2>Skill match</h2>
 {% if advert.match_score == None %}
-    <p>Matching was skipped because this advert is High risk.</p>
+    <p>{% if advert.risk_level == "High" %}Matching was skipped because this advert is High risk.{% else %}Matching was skipped because the advert has no risk level.{% endif %}</p>
     <form method="post" action="{% url 'advert_override' advert.pk %}">{% csrf_token %}
         <button type="submit" class="btn-small">I understand the risk, match anyway</button></form>
 {% else %}
@@ -78,6 +91,21 @@
 <p class="muted">Built from your confirmed entries only, reordered to fit this advert.</p>
 <a class="btn-new" style="display:inline-flex; padding: 11px 24px;" href="{% url 'advert_resume' advert.pk %}" target="_blank">Generate resume</a>
 {% endif %}
+
+<h2>Was this a scam?</h2>
+{% if ask_feedback %}
+<div class="card">
+    <p>You marked this application as {{ advert.get_status_display|lower }}. Did you find out whether the employer was genuine?</p>
+    <form method="post" action="{% url 'advert_feedback_dismiss' advert.pk %}">{% csrf_token %}
+        <button type="submit" class="btn-small">Not now</button></form>
+</div>
+{% endif %}
+{% if feedback %}<p>Your answer: <strong>{{ feedback.get_verdict_display }}</strong>{% if feedback.get_what_happened_display %} ({{ feedback.get_what_happened_display|lower }}){% endif %}. You can change it below.</p>
+{% else %}<p class="muted">Your answer helps check how well this screening works. It is stored separately from the result above.</p>{% endif %}
+<form method="post" action="{% url 'advert_feedback' advert.pk %}">{% csrf_token %}
+    {{ feedback_form.as_p }}
+    <button type="submit">Save answer</button>
+</form>
 {% endif %}
 
 <h2>Application status</h2>

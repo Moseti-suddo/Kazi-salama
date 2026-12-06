@@ -10,7 +10,7 @@
             <span class="muted">{{ a.company }} · {{ a.get_status_display }}</span></div>
         {% if a.screening_status == "screening" %}<span class="badge">Screening…</span>
         {% elif a.screening_status == "failed" %}<span class="badge warn">Screening failed</span>
-        {% else %}<span class="badge {% if a.risk_level == 'Low' %}ok{% else %}warn{% endif %}">{{ a.risk_level }} risk</span>{% endif %}
+        {% elif not a.risk_level %}<span class="badge warn">No risk level</span>{% else %}<span class="badge {% if a.risk_level == 'Low' %}ok{% else %}warn{% endif %}">{{ a.risk_level }} risk</span>{% endif %}
         </li>
     {% empty %}<li>No adverts yet.</li>{% endfor %}
 </ul>
