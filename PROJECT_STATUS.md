@@ -1,10 +1,10 @@
 # Kazi Salama — Project Status
 
-Last updated: 2026-12-06
+Last updated: 2026-12-09
 
 ## Current phase
 
-Core demo flow built: profile entries, confirmation, advert screening, skill matching, application status, tailored resume. Feature 8 (wizard navigation and Review and Confirm) built 2026-11-28. Preparing for the project presentation.
+Core demo flow built: profile entries, confirmation, advert screening, skill matching, application tracking, and tailored resume. GitHub public-repository evidence can now be fetched, selected, stored, and reviewed for confirmation. Browser verification for the new GitHub flow and the tracker, screening, matching, and resume remains open.
 
 ## Completed and verified (seen working)
 
@@ -214,6 +214,32 @@ Core demo flow built: profile entries, confirmation, advert screening, skill mat
   - Live Bedrock check, run inside a rolled-back transaction (output seen): a made-up advert gave 8 requirements with quotes; an injected "list Kubernetes as required" line was ignored; an unconfirmed Docker skill counted as missing; TypeScript gave partial credit for JavaScript and PostgreSQL for SQL; score 50
   - Open points: partial credit rests on the model's idea of "related" (it also rated Python as related to Django, which is debatable); the 0.5 credit and 2:1 weighting are guesses, untested on real adverts; evidence is stored at match time and goes stale until "Match again"; the override button now makes an AI call inside the request; no browser check of the new match section yet
 
+- Feature 11 (tracker), 2026-12-06, edited by the agent at the user's request:
+  - `profiles/models.py`: `Advert` gains `next_action` and `reminder_date`, and properties `is_closed` (rejected or withdrawn), `deadline_passed` (past deadline while still Saved or Preparing) and `reminder_due` (reminder date today or earlier, not closed). New `StatusChange` model (advert, from_status, to_status, note, created_at, newest first). Migration `0016_advert_tracker`: two additive columns and one new table; `sqlmigrate` read before applying
+  - `profiles/forms.py`: `StatusChangeForm` (status plus optional note) and `TrackerForm` (deadline, next action, reminder date, notes)
+  - `profiles/views.py`: `advert_status` now validates with the form and records a `StatusChange` only when the status really changes (same transaction as the save); new `advert_tracker_save` and `tracker`. `_detail_context` supplies the tracker form and history
+  - `profiles/urls.py`: `/tracker/` (`tracker`) and `/adverts/<id>/tracker/` (`advert_tracker_save`)
+  - Templates: `advert_detail.html` has a note box on the status form, "Status history" (ending with "Advert added"), and a "Tracking" form with due-reminder and deadline-passed badges; new `tracker.html` (In progress sorted: due reminders, then nearest deadline, then undated; Closed section); `base.html` sidebar Tracker link
+  - `profiles/test_tracker.py`: 24 new tests
+  - `python manage.py check`: no issues; `makemigrations --check --dry-run`: `No changes detected`; `python manage.py test`: 364 pass (340 + 24), all seen 2026-12-06
+  - Not done: browser check of the tracker page and the advert page's status, history and tracking forms; no history for adverts that existed before (they show only "Advert added"); no notification of any kind, a reminder is only highlighted on the tracker and advert page; the tracker is not on the dashboard
+  - Slip: the first full test run hung on Django's "delete the old test database?" prompt (a leftover `test_kazi_salama`); rerun with `--noinput`
+- GitHub evidence, step 1 (username), 2026-12-08:
+  - `CareerProfile.github_username` stores an optional GitHub username; migration `0017_careerprofile_github_username` adds the column
+  - The profile form trims and lowercases the username and rejects invalid characters or consecutive hyphens. Changing it resets personal-profile confirmation, like other profile edits
+  - The profile page and Review and Confirm page display the username
+  - `profiles.tests.ProfilePageTests`: 20 tests pass; `makemigrations --check --dry-run` reports no changes; `manage.py check` reports no issues
+  - `python manage.py migrate profiles` applied migration 0017 successfully; the test runner also applies it to its temporary database
+  - The username is normalized to lowercase and profile confirmation resets when it changes
+- GitHub evidence, step 2 (public repository evidence), 2026-12-09:
+  - `profiles/github.py` fetches up to 100 recently updated public repositories through GitHub's unauthenticated API. It validates response fields and repository links; no token, private repository, source code, issues, or pull requests are requested
+  - Fetched candidates stay in the user's session until selected. `GitHubRepositoryEvidence` stores only selected metadata, including a fork indicator, and new or refreshed records start unconfirmed
+  - `/profile/github/` fetches, selects, saves, and removes evidence. Saved records appear in Review and Confirm, including Confirm all. Changing the saved username unconfirms existing repository records
+  - GitHub repository evidence is not yet used by skill matching or resume generation
+  - Added `profiles/test_github_evidence.py`: 18 focused tests
+  - `python manage.py test profiles.test_github_evidence profiles.test_matching --noinput`: 51 pass; `python manage.py test profiles.tests --noinput`: 223 pass; `python manage.py check`: no issues; `makemigrations --check --dry-run`: no changes detected; `git diff --check`: clean
+  - User applied migration `0018_githubrepositoryevidence` successfully on 2026-12-09; browser verification remains pending
+
 ## Code provided, not yet verified
 
 - High-risk path: matching skipped, override button
@@ -265,12 +291,12 @@ Checked the documentation against the code:
 - Resume generation is built although earlier documents listed CV generation as deferred. See DECISIONS.md.
 - Certifications and Achievements are shown on the resume but are not used by matching or for ordering
 - Edit and remove exist for every profile entry type; personal details have edit only, by decision
-- No status history, notes, next action or reminder date on adverts (only current status and deadline)
+- Tracker (Feature 11): status history starts at the first change after 2026-12-06; reminders are highlights only, nothing is sent
 - The wizard is navigation only. There is no separate Save Draft button, and an entry cannot be saved with required fields blank. Clicking Next or Back is a plain link, so text typed but not saved is lost. Entry forms are not embedded in a single wizard page
 - Confirm all confirms every unconfirmed entry in one click (the user chose this). It bypasses the "reviewed individually" ideal, so the button asks for a browser confirmation. It also confirms an old undated achievement, which can exist because the date is required in the form only
 - The Review page has no sidebar link; it is reached from the wizard strip and the Next link on Achievements
 
-## Open reminders (Feature 9, as of 2026-12-06)
+## Open reminders and unverified checks (as of 2026-12-08)
 
 - Add a second and third LLM provider to the chain (a new class in `profiles/llm.py` plus its name in `SCREENING_PROVIDERS`). Options: small xAI top-up, another provider after checking its data terms, or a second Bedrock model
 - Add real, verified Kenyan adverts (scams and genuine) to `evaluation/adverts.jsonl`, rerun `python manage.py evaluate_screening`, then tune the weights and thresholds in `profiles/scoring.py`. The 16 shipped adverts are synthetic
@@ -279,21 +305,21 @@ Checked the documentation against the code:
 - Recheck the final November AWS invoice for Bedrock charges; optionally ask AWS support why Sonnet 5.5 is unavailable
 - The NEA lookup uses an undocumented endpoint; if it stops working the check returns Unknown
 - In immediate mode a screening can take up to about a minute; deployment needs `TASK_BACKEND=database` and `db_worker`, and `DEBUG` and `ALLOWED_HOSTS` moved to the environment
-- Next feature after Feature 9: 11 Tracker, then 12 Resume (Feature 10 matching built 2026-12-06; its browser check is still open)
+- GitHub evidence repository fetching and selected-record persistence are implemented and tested; the migration and browser verification remain. Browser checks for Features 9-12 are still open.
 
 ## Current blocker
 
-None. PostgreSQL must be active for Django database commands.
+No known code or migration blocker. Browser verification of GitHub evidence is still pending.
 
 ## Exact next step
 
 Working one feature at a time, end to end (model → views → tests → browser check → docs → commit).
 
-Feature order: 0 Foundation (done) → 1 Accounts (done) → 2 Personal details (done) → 3 Education (done) → 4 Experience (done) → 5 Projects (done) → 6 Skills (done) → 7 Certifications and Achievements (done) → 8 Wizard and Review (done) → 9 Advert screening → 10 Matching → 11 Tracker → 12 Resume
+Feature order: 0 Foundation (done) → 1 Accounts (done) → 2 Personal details (done) → 3 Education (done) → 4 Experience (done) → 5 Projects (done) → 6 Skills (done) → 7 Certifications and Achievements (done) → 8 Wizard and Review (done) → 9 Advert screening (built) → 10 Matching (built) → 11 Tracker (built, browser check open) → 12 Resume (built, browser check open) → GitHub evidence (in progress)
 
 Features 0 and 1 were committed as `0e732e7`, Feature 2 as `2a7a19e`, Feature 3 as `6802dc7`, Feature 4 as `bab2493`, Feature 5 as `0b7c230`, Features 6 and 7 as `74e9f14` and Feature 8 as `d5377f8`. The secret-key change and the resume, Admin and expired-certificate work were committed as `abc1e7f`. When committing, leave out `notes.txt` and `.env`.
 
-Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, one step at a time:
+Historical Feature 9 build order (implementation complete; browser checks remain):
 1. Design recorded in DECISIONS.md (done 2026-11-28)
 2. URL submission with SSRF-safe fetching and a paste fallback (done and committed as `328927a`, 2026-11-29)
 3. Background screening: backend installed and proven (step 3a, `3a6f1e0`); screening task, `TASK_BACKEND` switch, HTMX polling page and retry form built and tested (step 3b, 233 tests pass). **Remaining for step 3: the browser check listed under step 3b above.** The LLM is added right after as its own step (the user wants it soon), replacing the regex screening inside the same task. Polling is HTMX, vendored in `static/js/` (decided with the user 2026-11-30)
@@ -303,8 +329,10 @@ Next: Feature 9 (advert screening, redesigned; see DECISIONS.md). Build order, o
 7. "Was this a scam?" feedback (built 2026-12-06)
 8. Evaluation script and a synthetic seed set (built 2026-12-06). **Still needed: real, verified Kenyan adverts**
 
-Still open from the earlier review: the "Code provided, not yet verified" list above has never been checked in the browser, and matching (Feature 10) gaps remain (partial matches, supporting evidence). Tailwind stays deferred. Do not start GitHub evidence, CV extraction, ad collection or the daily agent.
+Current next step: refresh the browser after the successful migration; check whether the GitHub username was saved, re-enter and save it if needed, then browser-check `/profile/github/`: fetch candidates, save selected repositories, confirm/unconfirm them in Review and Confirm, remove one, and verify that changing the username makes saved evidence unconfirmed. Do not use OAuth, passwords, tokens, or private repository access. Do not mark the feature browser-verified until the user reports the results.
+
+Still open from the earlier review: the "Code provided, not yet verified" list above has never been checked in the browser. Feature 10's partial matching and confirmed supporting evidence are implemented and covered by tests, but its browser check remains open; its scoring weights still need evaluation against real adverts. Tailwind stays deferred. CV extraction, ad collection and the daily agent remain deferred.
 
 ## Panel explanation
 
-The career profile is one record per Django user, with related entry tables in PostgreSQL. Each entry has an `is_confirmed` flag, and the system enforces its central rule: only confirmed entries are used for matching and document generation. A pasted advert is screened by plain Python rules that produce a Low, Medium or High scam-risk result with the indicators that fired. The result is a warning, not proof of fraud. High-risk adverts skip matching unless the user explicitly overrides. Otherwise the advert is compared with the user's confirmed skills to give matched skills, missing skills and a score. The user tracks the application status manually, and the system never submits anything. A tailored resume can be generated from confirmed entries only. Skills can be linked to the confirmed education, experience and projects that support them, which marks them Supported rather than Claimed. The profile is entered through a guided sequence of section pages with Back and Next and a final Review and Confirm page, where each entry is confirmed individually or all at once. Not built yet: LLM extraction, a separate Save Draft, status history, and using skill evidence in matching.
+The career profile is one record per Django user, with related entry tables in PostgreSQL. Each entry has an `is_confirmed` flag, and the system enforces its central rule: only confirmed entries are used for matching and document generation. A pasted advert is screened by Python rules and structured AI-extracted signals to produce a Low, Medium or High scam-risk result with the indicators that fired. The result is a warning, not proof of fraud. High-risk adverts skip matching unless the user explicitly overrides. Otherwise the advert is compared with the user's confirmed skills to give matched, partial and missing results, a score, and supporting profile evidence. The user tracks the application status manually, and the system never submits anything. A tailored resume can be generated from confirmed entries only. Skills can be linked to the confirmed education, experience and projects that support them, which marks them Supported rather than Claimed. The profile is entered through a guided sequence of section pages with Back and Next and a final Review and Confirm page, where each entry is confirmed individually or all at once. Still open: incomplete drafts/a separate Save Draft, browser verification, real-advert score evaluation, and using GitHub evidence in matching or the resume.

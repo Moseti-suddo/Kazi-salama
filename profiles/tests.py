@@ -65,6 +65,7 @@ class ProfilePageTests(TestCase):
             "location": "Nairobi",
             "professional_summary": "Graduate developer.",
             "portfolio_url": "https://linkedin.com/in/amina",
+            "github_username": "",
         }
         data.update(overrides)
         return data
@@ -92,6 +93,7 @@ class ProfilePageTests(TestCase):
         self.client.get(self.url)
         self.assertEqual(CareerProfile.objects.filter(user=self.user).count(), 1)
         self.assertEqual(self.profile().full_name, "")
+        self.assertContains(response, "GitHub username")
 
     # --- saving and validation ---
 
@@ -118,6 +120,19 @@ class ProfilePageTests(TestCase):
     def test_url_without_scheme_gets_https(self):
         self.client.post(self.url, self.valid_data(portfolio_url="linkedin.com/in/amina"))
         self.assertEqual(self.profile().portfolio_url, "https://linkedin.com/in/amina")
+
+    def test_github_username_is_trimmed_and_lowercased(self):
+        self.client.post(self.url, self.valid_data(github_username="  Amina-Otieno  "))
+        self.assertEqual(self.profile().github_username, "amina-otieno")
+
+    def test_invalid_github_username_rejected(self):
+        response = self.client.post(self.url, self.valid_data(github_username="amina--otieno"))
+        self.assertFormError(
+            response.context["form"],
+            "github_username",
+            "Enter a valid GitHub username using letters, numbers, and single hyphens.",
+        )
+        self.assertEqual(self.profile().github_username, "")
 
     def test_invalid_phone_rejected(self):
         response = self.client.post(self.url, self.valid_data(phone_number="abc"))
@@ -158,6 +173,13 @@ class ProfilePageTests(TestCase):
         response = self.client.post(self.url, self.valid_data(location="Mombasa"), follow=True)
         self.assertFalse(self.profile().profile_confirmed)
         self.assertContains(response, "please confirm them again")
+
+    def test_changing_github_username_resets_confirmation(self):
+        self.make_profile(profile_confirmed=True)
+        self.client.post(self.url, self.valid_data(github_username="amina-otieno"))
+        profile = self.profile()
+        self.assertEqual(profile.github_username, "amina-otieno")
+        self.assertFalse(profile.profile_confirmed)
 
     def test_unchanged_save_keeps_confirmation(self):
         self.make_profile(profile_confirmed=True)

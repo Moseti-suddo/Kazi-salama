@@ -21,6 +21,9 @@
         <div>
             <strong>{{ profile.full_name|default:"No name yet" }}</strong><br>
             <span class="muted">{{ request.user.email|default:"No email yet" }}</span>
+            {% if profile.github_username %}
+                <br><span class="muted">GitHub: {{ profile.github_username }}</span>
+            {% endif %}
         </div>
         <div class="entry-actions">
             {% if profile.profile_confirmed %}
@@ -44,7 +47,16 @@
 <ul>
     {% for entry in section.entries %}
         <li class="entry">
-            <div>{{ entry }}</div>
+            <div>
+                {% if section.kind == "github_evidence" %}
+                    <strong>{{ entry.full_name }}</strong>
+                    {% if entry.is_fork %}<span class="badge warn">Fork</span>{% endif %}
+                    {% if entry.description %}<br><span class="muted">{{ entry.description }}</span>{% endif %}
+                    <br><a href="{{ entry.html_url }}" target="_blank" rel="noopener noreferrer">Open public repository</a>
+                {% else %}
+                    {{ entry }}
+                {% endif %}
+            </div>
             <div class="entry-actions">
                 {% if entry.is_confirmed %}
                     <span class="badge ok">Confirmed</span>
@@ -57,7 +69,11 @@
                         {% if entry.is_confirmed %}Unconfirm{% else %}Confirm{% endif %}
                     </button>
                 </form>
-                <a href="{% url section.kind|add:'_edit' entry.pk %}">Edit</a>
+                {% if section.kind == "github_evidence" %}
+                    <a href="{% url 'github_evidence' %}">Manage repositories</a>
+                {% else %}
+                    <a href="{% url section.kind|add:'_edit' entry.pk %}">Edit</a>
+                {% endif %}
             </div>
         </li>
     {% empty %}

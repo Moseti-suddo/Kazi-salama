@@ -250,7 +250,12 @@ Statuses:
 
 The user changes the status manually. The system never marks Submitted automatically and never submits applications or sends email.
 
-Currently stored: status, deadline, notes field (no form yet). Status history with timestamps, next action and reminder date are not built yet.
+**Built 2026-12-06 (Feature 11).**
+- **History is its own table** (`StatusChange`: from, to, optional note, timestamp), written in the same transaction as the status save and only when the status really changes. A JSON list on `Advert` was rejected because rows are easier to query and cannot be half-written. Existing adverts are not backfilled; the page ends the history with "Advert added" from `created_at`.
+- **Next action and reminder date are columns on `Advert`**, edited with deadline and notes in one Tracking form. Deadline and notes already existed but had no edit form.
+- **Reminders are highlights, not notifications.** An advert is flagged when its reminder date arrives, on the tracker and the advert page. Email or push was rejected: the system sends no email by rule, and a scheduler would be new infrastructure. The flags are properties computed when shown, so they cannot go stale. "Deadline passed" applies only while the advert is Saved or Preparing, and a closed (Rejected or Withdrawn) advert never shows overdue flags.
+- **The tracker page** sorts open applications: due reminders first, then nearest deadline, then undated. Closed ones are listed apart.
+- The status is still changed only by the user's own POST.
 
 ## Tailored resume (decision changed)
 
@@ -266,7 +271,6 @@ The master CV, AI-written content, CV upload and cover letters remain deferred.
 ## Deferred scope
 
 Deferred until the core workflow works:
-- GitHub evidence
 - Referees
 - CV/PDF parsing
 - Master CV
@@ -278,3 +282,9 @@ Deferred until the core workflow works:
 - LinkedIn or mailbox integration
 - Machine-learning models
 - Advanced LLM drafting
+
+## GitHub evidence (started 2026-12-08)
+
+The user chose a GitHub username on the career profile, without OAuth or a personal access token. The feature will read public repositories only and store selected repository evidence in PostgreSQL. Private repository access is out of scope.
+
+The first step added an optional username to `CareerProfile`. It is validated as a GitHub username and normalized to lowercase. The next step uses GitHub's unauthenticated public-repository endpoint (up to 100 recently updated repositories), stages results until the user selects them, and stores selected repository metadata as unconfirmed evidence. Review and Confirm governs confirmation; changing the username unconfirms existing repository evidence. No private repository, source code, issues, pull requests, OAuth, or token access is in scope. This evidence is not yet consumed by skill matching or resume generation.

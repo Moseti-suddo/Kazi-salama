@@ -29,13 +29,16 @@ class CareerProfileForm(forms.ModelForm):
             "location",
             "professional_summary",
             "portfolio_url",
+            "github_username",
         ]
         labels = {
             "portfolio_url": "Portfolio or LinkedIn link",
+            "github_username": "GitHub username",
         }
         help_texts = {
             "phone_number": "Optional. Digits, spaces, +, - and brackets, e.g. +254 712 345 678.",
             "portfolio_url": "Optional. e.g. https://linkedin.com/in/your-name",
+            "github_username": "Optional. Used to find public repositories; no password or token is needed.",
         }
         widgets = {
             "professional_summary": forms.Textarea(
@@ -52,6 +55,14 @@ class CareerProfileForm(forms.ModelForm):
         if sum(ch.isdigit() for ch in phone) < 7:
             raise forms.ValidationError("Enter at least 7 digits.")
         return phone
+
+    def clean_github_username(self):
+        username = self.cleaned_data["github_username"].strip()
+        if username and not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", username):
+            raise forms.ValidationError(
+                "Enter a valid GitHub username using letters, numbers, and single hyphens."
+            )
+        return username.lower()
 
 
 class EducationForm(forms.ModelForm):
@@ -334,4 +345,29 @@ class ScamFeedbackForm(forms.ModelForm):
         fields = ["verdict", "what_happened"]
         labels = {"verdict": "Was this a scam?", "what_happened": "What happened? (optional)"}
         widgets = {"verdict": forms.RadioSelect}
+
+
+class StatusChangeForm(forms.Form):
+    status = forms.ChoiceField(choices=Advert.Status.choices, label="Status")
+    note = forms.CharField(
+        max_length=300, required=False, label="Note (optional)",
+        help_text="For example, who you spoke to or when the interview is.",
+    )
+
+
+class TrackerForm(forms.ModelForm):
+    class Meta:
+        model = Advert
+        fields = ["deadline", "next_action", "reminder_date", "notes"]
+        labels = {"deadline": "Application deadline", "next_action": "Next action",
+                  "reminder_date": "Reminder date", "notes": "Notes"}
+        help_texts = {
+            "next_action": "For example, send the application or follow up by phone.",
+            "reminder_date": "The tracker highlights the advert from this date. Nothing is sent.",
+        }
+        widgets = {
+            "deadline": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "reminder_date": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "notes": forms.Textarea(attrs={"rows": 4}),
+        }
 

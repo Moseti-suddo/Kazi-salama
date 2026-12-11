@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}GitHub repository evidence | Kazi Salama{% endblock %}
+
+{% block content %}
+<h1>GitHub repository evidence</h1>
+<p class="lead">
+    Fetches metadata for public repositories only. No token, private repository, source code,
+    issues, or pull requests are accessed. Saved records remain unconfirmed until you review them.
+    This feature does not yet use GitHub records for matching or your resume.
+</p>
+
+{% if profile.github_username %}
+    <div class="entry">
+        <p>GitHub username: <strong>{{ profile.github_username }}</strong></p>
+        <form method="post" action="{% url 'github_repository_fetch' %}">
+            {% csrf_token %}
+            <button type="submit">Fetch public repositories</button>
+        </form>
+    </div>
+{% else %}
+    <p class="msg-warning">Save a GitHub username on your profile before fetching repositories.</p>
+    <a href="{% url 'profile_edit' %}">Edit profile</a>
+{% endif %}
+
+{% if candidates %}
+    <h2>Fetched repositories</h2>
+    <p class="muted">Showing up to the 100 most recently updated public repositories. Select only repositories you want to keep.</p>
+    <form method="post" action="{% url 'github_repository_save' %}">
+        {% csrf_token %}
+        <ul>
+            {% for repository in candidates %}
+                <li>
+                    <label>
+                        <input type="checkbox" name="repository_ids" value="{{ repository.repository_id }}">
+                        <strong>{{ repository.full_name }}</strong>
+                        {% if repository.is_fork %}<span class="badge warn">Fork</span>{% endif %}
+                    </label>
+                    {% if repository.description %}<p>{{ repository.description }}</p>{% endif %}
+                    <p class="muted">
+                        {{ repository.language|default:"Language not listed" }}
+                        · {{ repository.stars }} stars · {{ repository.forks }} forks
+                        {% if repository.pushed_at %}· Updated {{ repository.pushed_at }}{% endif %}
+                    </p>
+                    <a href="{{ repository.html_url }}" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+                </li>
+            {% endfor %}
+        </ul>
+        <button type="submit">Save selected repositories</button>
+    </form>
+{% endif %}
+
+<h2>Saved repository evidence</h2>
+{% if repositories %}
+    <ul>
+        {% for repository in repositories %}
+            <li>
+                <div class="entry">
+                    <div>
+                        <strong>{{ repository.full_name }}</strong>
+                        {% if repository.is_fork %}<span class="badge warn">Fork</span>{% endif %}
+                        {% if repository.is_confirmed %}
+                            <span class="badge ok">Confirmed</span>
+                        {% else %}
+                            <span class="badge warn">Needs review</span>
+                        {% endif %}
+                        {% if repository.description %}<p>{{ repository.description }}</p>{% endif %}
+                        <p class="muted">
+                            {{ repository.language|default:"Language not listed" }}
+                            · {{ repository.stars }} stars · {{ repository.forks }} forks
+                            {% if repository.pushed_at %}· Last pushed {{ repository.pushed_at|date:"M j, Y" }}{% endif %}
+                        </p>
+                        <a href="{{ repository.html_url }}" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+                    </div>
+                    <form method="post" action="{% url 'github_repository_remove' repository.pk %}"
+                          onsubmit="return confirm('Remove this repository evidence?');">
+                        {% csrf_token %}
+                        <button type="submit" class="btn-small">Remove</button>
+                    </form>
+                </div>
+            </li>
+        {% endfor %}
+    </ul>
+{% else %}
+    <p>No repository evidence saved yet.</p>
+{% endif %}
+
+<p><a href="{% url 'profile_review' %}">Review and confirm saved evidence</a></p>
+{% endblock %}

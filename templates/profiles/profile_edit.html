@@ -27,6 +27,8 @@
     <div class="field">{{ form.location.as_field_group }}</div>
     <div class="field">{{ form.professional_summary.as_field_group }}</div>
     <div class="field">{{ form.portfolio_url.as_field_group }}</div>
+    <div class="field">{{ form.github_username.as_field_group }}</div>
+    <p class="muted">After saving a username, <a href="{% url 'github_evidence' %}">choose public GitHub repositories to save as evidence</a>.</p>
     <button type="submit">Save profile</button>
 </form>
 {% endblock %}

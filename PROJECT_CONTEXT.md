@@ -186,9 +186,9 @@ Optional:
 
 ## 6. Scam and Matching Behavior
 
-The MVP should use a hybrid approach:
+The MVP uses a hybrid approach:
 
-- LLM: structured extraction of skills and warning candidates (not built yet)
+- LLM: structured extraction of scam signals and advert skill requirements (built in `profiles/llm.py` and `profiles/skill_extraction.py`)
 - Python scoring: scam-risk calculation from the validated signals and checks (built, `profiles/scoring.py`)
 - Python scoring: skill match and missing skill calculation (built, `profiles/matching.py`)
 
@@ -210,13 +210,14 @@ Scam output:
 Match output:
 
 - Matched skills
+- Partially matched skills
 - Missing skills
-- Partially matched skills (not built)
 - Match score
 - Calculation explanation
-- Supporting profile evidence (not built)
+- Supporting evidence from confirmed linked profile entries
 
 Current thresholds: Low below 30, Medium 30 to 59, High 60 or more. Weights are starting values, not validated against real adverts.
+Feature 10 implements matched, partial and missing results plus confirmed supporting evidence. Evidence is stored with the match and may be stale until the user matches again. Browser verification and tuning against real adverts remain open.
 
 ## 7. Application Tracker
 
@@ -240,7 +241,7 @@ Store:
 
 The system never marks an application as submitted unless the user confirms it.
 
-Currently stored on the Advert record: status, deadline, notes field. The rest is not built.
+Built (Feature 11): status with a timestamped history and optional note (`StatusChange`), deadline, notes, next action and reminder date on the Advert record, and a tracker page at `/tracker/`. Reminders are highlights only; nothing is sent.
 
 ## 8. Technology Decisions
 
@@ -406,6 +407,10 @@ Working browser routes:
 - `/accounts/login/` — sign in
 - `/` — dashboard
 - `/profile/` — create and edit personal details (CareerProfile plus account email)
+- `/profile/github/` — fetch public repositories, select saved evidence, and remove saved items (browser verification pending)
+- `/profile/github/fetch/` — POST, fetch up to 100 recently updated public repositories without authentication
+- `/profile/github/save/` — POST, persist selected repositories as unconfirmed evidence
+- `/profile/github/<id>/delete/` — POST, remove saved evidence
 - `/profile/confirm/` — POST, confirm or unconfirm personal details
 - `/profile/education/` — list, add and confirm education
 - `/profile/education/<id>/edit/` — edit an education entry (a change makes it unconfirmed)
@@ -422,7 +427,7 @@ Working browser routes:
 - `/profile/projects/<id>/edit/` — edit a project (a change makes it unconfirmed)
 - `/profile/projects/<id>/delete/` — POST, remove a project
 - `/profile/review/` — Review and Confirm page (last wizard step)
-- `/profile/review/<kind>/<id>/toggle/` — POST, confirm or unconfirm one entry (kind is education, experience, project, skill, certification or achievement)
+- `/profile/review/<kind>/<id>/toggle/` — POST, confirm or unconfirm one entry (including GitHub repository evidence)
 - `/profile/review/personal/toggle/` — POST, confirm or unconfirm personal details
 - `/profile/review/confirm-all/` — POST, confirm everything pending
 - `/adverts/` — list adverts and screen a new one
@@ -430,7 +435,9 @@ Working browser routes:
 - `/adverts/<id>/screening/` — poll endpoint (HTMX): "Screening…" fragment, or a page refresh once finished
 - `/adverts/<id>/retry/` — POST, paste text to re-screen a failed advert
 - `/adverts/<id>/override/` — POST, match a High-risk advert anyway
-- `/adverts/<id>/status/` — POST, update application status
+- `/adverts/<id>/status/` — POST, update application status (records history)
+- `/adverts/<id>/tracker/` — POST, save deadline, next action, reminder date and notes
+- `/tracker/` — applications by what needs attention first
 - `/adverts/<id>/delete/` — POST, delete advert
 - `/adverts/<id>/resume/` — tailored resume (only after matching)
 
@@ -443,7 +450,6 @@ The next implementation step is in PROJECT_STATUS.md.
 
 Do not begin these features until the core MVP works:
 
-- GitHub evidence
 - Referees
 - CV/PDF upload
 - CV text extraction
@@ -460,6 +466,8 @@ Do not begin these features until the core MVP works:
 - Scikit-learn models
 - Advanced LLM chat or drafting
 - External cloud deployment
+
+GitHub evidence is in progress. The saved username is used only for unauthenticated public-repository lookup; up to 100 recent repositories are staged in the session, and only user-selected repository metadata is persisted as unconfirmed `GitHubRepositoryEvidence`. Records can be confirmed in Review and Confirm, but are not yet used by matching or the resume. No OAuth, password, token, source code, issue, pull-request, or private-repository access is used. User applied migration `0018_githubrepositoryevidence` on 2026-12-09; browser verification is pending.
 
 The deterministic tailored resume (confirmed entries only, no AI) was built early for the presentation. See DECISIONS.md.
 

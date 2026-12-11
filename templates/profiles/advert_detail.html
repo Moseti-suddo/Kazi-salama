@@ -135,7 +135,26 @@
     <select name="status">
         {% for value, label in statuses %}<option value="{{ value }}" {% if value == advert.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
-    <p></p><button type="submit">Update status</button>
+    <p><input type="text" name="note" maxlength="300" placeholder="Note (optional), e.g. who you spoke to"></p>
+    <button type="submit">Update status</button>
+</form>
+<p class="muted">You set the status yourself. Kazi Salama never submits an application or sends an email for you.</p>
+
+<h2>Status history</h2>
+<ul>
+    {% for h in history %}
+    <li class="entry"><div>{{ h.get_from_status_display }} → <strong>{{ h.get_to_status_display }}</strong>{% if h.note %}<br><span class="muted">{{ h.note }}</span>{% endif %}</div>
+        <span class="muted">{{ h.created_at|date:"j M Y, H:i" }}</span></li>
+    {% endfor %}
+    <li class="entry"><div>Advert added</div><span class="muted">{{ advert.created_at|date:"j M Y, H:i" }}</span></li>
+</ul>
+
+<h2>Tracking</h2>
+{% if advert.deadline_passed %}<p class="badge warn">The deadline has passed and you have not submitted.</p>{% endif %}
+{% if advert.reminder_due %}<p class="badge warn">Reminder due: {{ advert.next_action|default:"check this application" }}</p>{% endif %}
+<form method="post" action="{% url 'advert_tracker_save' advert.pk %}">{% csrf_token %}
+    {{ tracker_form.as_p }}
+    <button type="submit">Save tracking details</button>
 </form>
 
 <h2>Remove</h2>

@@ -17,9 +17,43 @@ class CareerProfile(models.Model):
     location = models.CharField(max_length=150, blank=True)
     professional_summary = models.TextField(blank=True)
     portfolio_url = models.URLField(blank=True)
+    github_username = models.CharField(max_length=39, blank=True)
     profile_confirmed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.full_name
+
+
+class GitHubRepositoryEvidence(models.Model):
+    profile = models.ForeignKey(
+        CareerProfile,
+        on_delete=models.CASCADE,
+        related_name="github_repositories",
+    )
+    repository_id = models.PositiveBigIntegerField()
+    name = models.CharField(max_length=100)
+    full_name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    html_url = models.URLField(max_length=500)
+    language = models.CharField(max_length=100, blank=True)
+    stars = models.PositiveIntegerField(default=0)
+    forks = models.PositiveIntegerField(default=0)
+    is_fork = models.BooleanField(default=False)
+    pushed_at = models.DateTimeField(blank=True, null=True)
+    is_confirmed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["full_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "repository_id"],
+                name="unique_profile_github_repository",
+            ),
+        ]
 
     def __str__(self):
         return self.full_name
@@ -261,6 +295,8 @@ class Advert(models.Model):
     feedback_dismissed = models.BooleanField(default=False)
     deadline = models.DateField(blank=True, null=True)
     notes = models.TextField(blank=True)
+    next_action = models.CharField(max_length=200, blank=True)
+    reminder_date = models.DateField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -269,6 +305,25 @@ class Advert(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def is_closed(self):
+        """Rejected or withdrawn: nothing left to chase, so no overdue warnings."""
+        return self.status in (self.Status.REJECTED, self.Status.WITHDRAWN)
+
+    @property
+    def deadline_passed(self):
+        return bool(
+            self.deadline
+            and self.deadline < timezone.localdate()
+            and self.status in (self.Status.SAVED, self.Status.PREPARING)
+        )
+
+    @property
+    def reminder_due(self):
+        return bool(
+            self.reminder_date and self.reminder_date <= timezone.localdate() and not self.is_closed
+        )
 
     @property
     def latest_screening(self):
@@ -340,3 +395,19 @@ class ScamFeedback(models.Model):
 
     def __str__(self):
         return f"{self.get_verdict_display()} (advert {self.advert_id})"
+
+
+class StatusChange(models.Model):
+    """One change of an advert's application status, recorded when the user makes it."""
+
+    advert = models.ForeignKey(Advert, on_delete=models.CASCADE, related_name="status_changes")
+    from_status = models.CharField(max_length=20, choices=Advert.Status.choices)
+    to_status = models.CharField(max_length=20, choices=Advert.Status.choices)
+    note = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.from_status} -> {self.to_status} (advert {self.advert_id})"

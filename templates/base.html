@@ -157,6 +157,10 @@
             <svg viewBox="0 0 24 24"><path d="M6 4h12v5a6 6 0 0 1-12 0z"/><path d="M6 6H3v2a3 3 0 0 0 3 3M18 6h3v2a3 3 0 0 1-3 3M9 21h6M12 15v6"/></svg>
             Achievements
         </a>
+        <a class="navlink {% if request.resolver_match.url_name == 'tracker' %}active{% endif %}" href="{% url 'tracker' %}">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            Tracker
+        </a>
         <a class="navlink {% if request.resolver_match.url_name == 'advert_list' %}active{% endif %}" href="{% url 'advert_list' %}">
             <svg viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>
             Adverts

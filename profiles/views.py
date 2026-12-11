@@ -3,6 +3,8 @@ from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET
+from django.utils.dateparse import parse_datetime
 
 from accounts.forms import AccountEmailForm
 from django.http import Http404 
@@ -19,7 +21,10 @@ from .forms import (
     SkillForm,
     AdvertRetryForm,
     ScamFeedbackForm,
+    StatusChangeForm,
+    TrackerForm,
 )
+from .github import GitHubFetchError, fetch_public_repositories
 from .matching import match_skills, _found, apply_match
 from .models import (
     Achievement,
@@ -28,9 +33,11 @@ from .models import (
     Certification,
     Education,
     Experience,
+    GitHubRepositoryEvidence,
     Project,
     ScamFeedback,
     Skill,
+    StatusChange,
 )
 
 from django.http import HttpResponse
@@ -50,6 +57,7 @@ def profile_edit(request):
     profile = get_profile(request.user)
     was_confirmed = profile.profile_confirmed
     old_email = request.user.email
+    old_github_username = profile.github_username
 
     if request.method == "POST":
         form = CareerProfileForm(request.POST, instance=profile)
@@ -57,6 +65,9 @@ def profile_edit(request):
         profile_ok = form.is_valid()
         email_ok = email_form.is_valid()
         if profile_ok and email_ok:
+            github_username_changed = (
+                form.cleaned_data["github_username"] != old_github_username
+            )
             changed = (
                 form.has_changed()
                 or email_form.cleaned_data["email"] != old_email
@@ -66,6 +77,11 @@ def profile_edit(request):
                 if changed:
                     profile.profile_confirmed = False
                 profile.save()
+                if github_username_changed:
+                    profile.github_repositories.filter(is_confirmed=True).update(
+                        is_confirmed=False,
+                        updated_at=timezone.now(),
+                    )
                 email_form.save()
             if changed and was_confirmed:
                 messages.warning(
@@ -84,6 +100,131 @@ def profile_edit(request):
         "profiles/profile_edit.html",
         {"form": form, "email_form": email_form, "profile": profile},
     )
+
+
+@login_required
+@require_GET
+def github_evidence(request):
+    profile = get_profile(request.user)
+    if request.session.get("github_candidates_username") != profile.github_username:
+        request.session.pop("github_candidates_username", None)
+        request.session.pop("github_repository_candidates", None)
+    return render(
+        request,
+        "profiles/github_evidence.html",
+        {
+            "profile": profile,
+            "repositories": profile.github_repositories.all(),
+            "candidates": request.session.get("github_repository_candidates", []),
+        },
+    )
+
+
+@login_required
+@require_POST
+def github_repository_fetch(request):
+    profile = get_profile(request.user)
+    if not profile.github_username:
+        messages.error(request, "Save a GitHub username on your profile first.")
+        return redirect("github_evidence")
+
+    try:
+        repositories = fetch_public_repositories(profile.github_username)
+    except GitHubFetchError as exc:
+        messages.error(request, str(exc))
+        return redirect("github_evidence")
+
+    request.session["github_candidates_username"] = profile.github_username
+    request.session["github_repository_candidates"] = repositories
+    if repositories:
+        messages.success(
+            request,
+            f"Found {len(repositories)} public repositories. Select which ones to save.",
+        )
+    else:
+        messages.info(request, "No public repositories were found for that username.")
+    return redirect("github_evidence")
+
+
+@login_required
+@require_POST
+def github_repository_save(request):
+    profile = get_profile(request.user)
+    username = request.session.get("github_candidates_username")
+    candidates = request.session.get("github_repository_candidates")
+    if (
+        not profile.github_username
+        or username != profile.github_username
+        or not isinstance(candidates, list)
+        or not candidates
+    ):
+        messages.error(request, "Fetch the public repositories again before saving selections.")
+        return redirect("github_evidence")
+
+    candidate_map = {
+        str(item.get("repository_id")): item
+        for item in candidates
+        if isinstance(item, dict) and "repository_id" in item
+    }
+    selected_ids = list(dict.fromkeys(request.POST.getlist("repository_ids")))
+    if (
+        not selected_ids
+        or len(selected_ids) > 100
+        or any(repository_id not in candidate_map for repository_id in selected_ids)
+    ):
+        messages.error(request, "Select one or more repositories from the fetched list.")
+        return redirect("github_evidence")
+
+    selected_repositories = []
+    for repository_id in selected_ids:
+        repository = candidate_map[repository_id]
+        pushed_at = repository.get("pushed_at") or None
+        if pushed_at:
+            pushed_at = parse_datetime(pushed_at)
+            if pushed_at is None:
+                messages.error(request, "One repository had an invalid update date. Fetch again.")
+                return redirect("github_evidence")
+        selected_repositories.append((repository, pushed_at))
+
+    with transaction.atomic():
+        for repository, pushed_at in selected_repositories:
+            GitHubRepositoryEvidence.objects.update_or_create(
+                profile=profile,
+                repository_id=repository["repository_id"],
+                defaults={
+                    "name": repository["name"],
+                    "full_name": repository["full_name"],
+                    "description": repository["description"],
+                    "html_url": repository["html_url"],
+                    "language": repository["language"],
+                    "stars": repository["stars"],
+                    "forks": repository["forks"],
+                    "is_fork": repository["is_fork"],
+                    "pushed_at": pushed_at,
+                    "is_confirmed": False,
+                },
+            )
+
+    request.session.pop("github_candidates_username", None)
+    request.session.pop("github_repository_candidates", None)
+    messages.success(
+        request,
+        f"Saved {len(selected_ids)} repository item(s) as unconfirmed evidence. Review them before use.",
+    )
+    return redirect("github_evidence")
+
+
+@login_required
+@require_POST
+def github_repository_remove(request, pk):
+    repository = get_object_or_404(
+        GitHubRepositoryEvidence,
+        pk=pk,
+        profile__user=request.user,
+    )
+    repository.delete()
+    messages.success(request, "Repository evidence removed.")
+    return redirect("github_evidence")
 
 
 @login_required
@@ -600,7 +741,7 @@ def _start_screening(advert):
     transaction.on_commit(lambda: screen_advert_task.enqueue(advert_id))
 
 
-def _detail_context(advert, retry_form=None):
+def _detail_context(advert, retry_form=None, tracker_form=None):
     if retry_form is None and advert.screening_status == Advert.ScreeningStatus.FAILED:
         retry_form = AdvertRetryForm(initial={"text": advert.text})
     feedback = ScamFeedback.objects.filter(advert=advert).first()
@@ -612,6 +753,8 @@ def _detail_context(advert, retry_form=None):
     return {
         "advert": advert,
         "statuses": Advert.Status.choices,
+        "tracker_form": tracker_form or TrackerForm(instance=advert),
+        "history": advert.status_changes.all(),
         "retry_form": retry_form,
         "feedback": feedback,
         "feedback_form": ScamFeedbackForm(instance=feedback),
@@ -735,11 +878,53 @@ def advert_override(request, pk):
 @require_POST
 def advert_status(request, pk):
     advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
-    new = request.POST.get("status")
-    if new in Advert.Status.values:
-        advert.status = new
-        advert.save(update_fields=["status", "updated_at"])
+    form = StatusChangeForm(request.POST)
+    if form.is_valid():
+        new = form.cleaned_data["status"]
+        # Only a real change is recorded. The user always makes the change; the system
+        # never moves an application to Submitted on its own.
+        if new != advert.status:
+            with transaction.atomic():
+                StatusChange.objects.create(
+                    advert=advert, from_status=advert.status, to_status=new,
+                    note=form.cleaned_data["note"].strip(),
+                )
+                advert.status = new
+                advert.save(update_fields=["status", "updated_at"])
+            messages.success(request, f"Status changed to {advert.get_status_display().lower()}.")
     return redirect("advert_detail", pk=pk)
+
+
+@login_required
+@require_POST
+def advert_tracker_save(request, pk):
+    advert = get_object_or_404(Advert, pk=pk, profile__user=request.user)
+    form = TrackerForm(request.POST, instance=advert)
+    if form.is_valid():
+        form.save()
+        messages.success(request, "Tracking details saved.")
+        return redirect("advert_detail", pk=pk)
+    return render(
+        request, "profiles/advert_detail.html", _detail_context(advert, tracker_form=form)
+    )
+
+
+@login_required
+def tracker(request):
+    adverts = list(get_profile(request.user).adverts.all())
+    open_ = [a for a in adverts if not a.is_closed]
+    # Reminders due first, then nearest deadline, then undated.
+    open_.sort(key=lambda a: (
+        not a.reminder_due,
+        a.deadline is None,
+        a.deadline or timezone.localdate(),
+    ))
+    closed = [a for a in adverts if a.is_closed]
+    return render(request, "profiles/tracker.html", {
+        "open_adverts": open_,
+        "closed_adverts": closed,
+        "due_count": sum(1 for a in open_ if a.reminder_due),
+    })
 
 
 @login_required
@@ -808,6 +993,7 @@ REVIEW_MODELS = {
     "skill": Skill,
     "certification": Certification,
     "achievement": Achievement,
+    "github_evidence": GitHubRepositoryEvidence,
 }
 
 
@@ -818,6 +1004,7 @@ def profile_review(request):
         {"name": "Education", "kind": "education", "entries": list(profile.education_entries.all()), "url_name": "education_list"},
         {"name": "Experience", "kind": "experience", "entries": list(profile.experience_entries.all()), "url_name": "experience_list"},
         {"name": "Projects", "kind": "project", "entries": list(profile.project_entries.all()), "url_name": "project_list"},
+        {"name": "GitHub repository evidence", "kind": "github_evidence", "entries": list(profile.github_repositories.all()), "url_name": "github_evidence"},
         {"name": "Skills", "kind": "skill", "entries": list(profile.skills.all()), "url_name": "skill_list"},
         {"name": "Certifications", "kind": "certification", "entries": list(profile.certifications.all()), "url_name": "certification_list"},
         {"name": "Achievements", "kind": "achievement", "entries": list(profile.achievements.all()), "url_name": "achievement_list"},

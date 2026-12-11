@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Tracker | Kazi Salama{% endblock %}
+{% block content %}
+<h1>Application tracker</h1>
+<p class="lead">Your saved adverts by what needs attention first. You update every status yourself; nothing is submitted or sent for you.</p>
+{% if due_count %}<p class="badge warn">{{ due_count }} reminder{{ due_count|pluralize }} due</p>{% endif %}
+
+<h2>In progress</h2>
+<ul>
+    {% for a in open_adverts %}
+    <li class="entry">
+        <div><strong><a href="{% url 'advert_detail' a.pk %}">{{ a.title }}</a></strong><br>
+            <span class="muted">{{ a.company }}{% if a.company %} · {% endif %}{{ a.get_status_display }}</span>
+            {% if a.next_action %}<br>Next: {{ a.next_action }}{% endif %}</div>
+        <div>
+            {% if a.reminder_due %}<span class="badge warn">Reminder due</span>{% endif %}
+            {% if a.deadline_passed %}<span class="badge warn">Deadline passed</span>{% endif %}
+            {% if a.deadline %}<span class="muted">Deadline {{ a.deadline|date:"j M Y" }}</span>{% endif %}
+            {% if a.reminder_date and not a.reminder_due %}<br><span class="muted">Reminder {{ a.reminder_date|date:"j M Y" }}</span>{% endif %}
+        </div>
+    </li>
+    {% empty %}<li>No applications in progress. <a href="{% url 'advert_list' %}">Add an advert</a>.</li>{% endfor %}
+</ul>
+
+{% if closed_adverts %}
+<h2>Closed</h2>
+<ul>
+    {% for a in closed_adverts %}
+    <li class="entry">
+        <div><strong><a href="{% url 'advert_detail' a.pk %}">{{ a.title }}</a></strong><br>
+            <span class="muted">{{ a.company }}{% if a.company %} · {% endif %}{{ a.get_status_display }}</span></div>
+    </li>
+    {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}
